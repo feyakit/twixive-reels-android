@@ -292,19 +292,31 @@ public class AdBlocker {
             return false;
         }
         String lowerHost = host.toLowerCase(Locale.ROOT);
-        String fullUrl = uri.toString().toLowerCase(Locale.ROOT);
 
-        // CRITICAL: Block first-party proxied ad endpoints (api/data/assets.twixive.net)
-        // BEFORE allowing core domains.
-        for (String pattern : FIRST_PARTY_AD_PATTERNS) {
-            if (fullUrl.contains(pattern)) {
-                blockedCount.incrementAndGet();
-                recordDecision(lowerHost, true);
-                return true;
-            }
+        // Ultra-fast path for X/Twitter video & thumbnail CDN (zero string allocations, zero pattern scan)
+        if (lowerHost.equals("video.twimg.com") || lowerHost.equals("pbs.twimg.com")
+                || lowerHost.equals("abs.twimg.com") || lowerHost.endsWith(".twimg.com")) {
+            return false;
         }
 
-        // Always allow core site & X/Twitter media hosts
+        // Core first-party domain: only check first-party proxied Bance ad paths on twixive.net
+        boolean isFirstParty = lowerHost.equals("twixive.net") || lowerHost.endsWith(".twixive.net");
+        if (isFirstParty) {
+            String path = uri.getEncodedPath();
+            String query = uri.getEncodedQuery();
+            String target = (path != null ? path : "") + (query != null ? "?" + query : "");
+            String lowerTarget = target.toLowerCase(Locale.ROOT);
+            for (String pattern : FIRST_PARTY_AD_PATTERNS) {
+                if (lowerTarget.contains(pattern)) {
+                    blockedCount.incrementAndGet();
+                    recordDecision(lowerHost, true);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Always allow other core site hosts (x.com, twitter.com, t.co)
         if (matchesDomainSet(lowerHost, CORE_ALLOWLIST)) {
             return false;
         }
@@ -323,6 +335,7 @@ public class AdBlocker {
         }
 
         // URL pattern match
+        String fullUrl = uri.toString().toLowerCase(Locale.ROOT);
         for (String pattern : BLOCKED_URL_PATTERNS) {
             if (fullUrl.contains(pattern)) {
                 blockedCount.incrementAndGet();

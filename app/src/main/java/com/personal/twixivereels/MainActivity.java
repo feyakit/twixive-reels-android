@@ -114,6 +114,7 @@ public class MainActivity extends Activity {
     private boolean inFullscreenVideo = false;
     private boolean globalMute = false;
     private float playbackSpeed = 1.0f;
+    private boolean earlyInjected = false;
     private String currentSourceUrl = SOURCE_URLS[0];
     private long lastBackPressMs = 0L;
 
@@ -166,7 +167,12 @@ public class MainActivity extends Activity {
             }
         }
 
-        appUpdater.checkOnStartupIfEnabled();
+        // Delay update check so initial Reels load gets 100% of network & CPU
+        rootLayout.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                appUpdater.checkOnStartupIfEnabled();
+            }
+        }, 4000);
     }
 
     @Override
@@ -309,6 +315,12 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            settings.setOffscreenPreRaster(true);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
@@ -360,12 +372,14 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             super.onPageStarted(view, url, favicon);
+            earlyInjected = false;
             injectCosmeticAndVideoPrefs();
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
+            earlyInjected = true;
             injectCosmeticAndVideoPrefs();
         }
 
@@ -489,7 +503,8 @@ public class MainActivity extends Activity {
 
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
-            if (newProgress >= 20 && newProgress <= 65) {
+            if (!earlyInjected && newProgress >= 25) {
+                earlyInjected = true;
                 injectCosmeticAndVideoPrefs();
             }
             if (webProgressBar == null) return;
@@ -545,23 +560,27 @@ public class MainActivity extends Activity {
 
     private void applyVideoPrefsJs() {
         if (webView == null) return;
+        boolean needTimer = globalMute || Math.abs(playbackSpeed - 1.0f) > 0.05f;
         String js = String.format(Locale.ROOT,
                 "(function(){"
                         + "window.__txMute=%s; window.__txSpeed=%.2f;"
                         + "function applyAll(){"
+                        + "  if(document.hidden) return;"
                         + "  var vs=document.querySelectorAll('video');"
                         + "  for(var i=0;i<vs.length;i++){"
                         + "    try{"
-                        + "      if(window.__txMute){ vs[i].muted=true; }"
+                        + "      if(window.__txMute && !vs[i].muted){ vs[i].muted=true; }"
                         + "      if(Math.abs(vs[i].playbackRate-window.__txSpeed)>0.05){ vs[i].playbackRate=window.__txSpeed; }"
                         + "    }catch(e){}"
                         + "  }"
                         + "}"
                         + "applyAll();"
-                        + "if(!window.__txVideoPrefTimer){ window.__txVideoPrefTimer=setInterval(applyAll,1200); }"
+                        + "if(%s){ if(!window.__txVideoPrefTimer){ window.__txVideoPrefTimer=setInterval(applyAll,1500); } }"
+                        + "else if(window.__txVideoPrefTimer){ clearInterval(window.__txVideoPrefTimer); window.__txVideoPrefTimer=null; }"
                         + "})();",
                 globalMute ? "true" : "false",
-                playbackSpeed
+                playbackSpeed,
+                needTimer ? "true" : "false"
         );
         webView.evaluateJavascript(js, null);
     }

@@ -305,17 +305,34 @@
     }
   }, true);
 
+  // Preconnect to X/Twitter video CDN so first Reel starts faster
+  function injectPreconnects() {
+    if (document.getElementById('__twixive_preconnect') || !document.head) return;
+    const marker = document.createElement('meta');
+    marker.id = '__twixive_preconnect';
+    document.head.appendChild(marker);
+    ['https://video.twimg.com', 'https://pbs.twimg.com'].forEach(function (origin) {
+      const link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = origin;
+      link.crossOrigin = '';
+      document.head.appendChild(link);
+    });
+  }
+
   injectStyle();
+  injectPreconnects();
   cleanNode(document);
 
   let timer = null;
   const observer = new MutationObserver(function () {
-    if (timer) return;
+    if (timer || document.hidden) return;
     timer = setTimeout(function () {
       timer = null;
+      if (document.hidden) return;
       injectStyle();
       cleanNode(document);
-    }, 250);
+    }, 300);
   });
 
   if (document.documentElement) {
@@ -325,9 +342,11 @@
     });
   }
 
-  // Lightweight periodic sweep for lazy-injected reels ads
+  // Lightweight periodic sweep for lazy-injected reels ads (paused in background)
   setInterval(function () {
+    if (document.hidden) return;
     injectStyle();
+    injectPreconnects();
     cleanNode(document);
   }, 2500);
 })();
