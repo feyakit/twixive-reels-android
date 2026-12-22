@@ -91,13 +91,15 @@ public class MainActivity extends Activity {
     private ProgressBar webProgressBar;
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
+    private ReelsWebChromeClient webChromeClient;
 
     private TextView menuButton;
     private AdBlocker adBlocker;
     private AppUpdater appUpdater;
     private String cosmeticJs = "";
 
-    private boolean nativeMode = true;
+    private boolean nativeMode = false;
+    private boolean inFullscreenVideo = false;
     private String currentSourceUrl = SOURCE_URLS[0];
     private long lastBackPressMs = 0L;
     private boolean loadingMore = false;
@@ -122,14 +124,22 @@ public class MainActivity extends Activity {
 
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(Color.BLACK);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                if (inFullscreenVideo) {
+                    v.setPadding(0, 0, 0, 0);
+                } else {
+                    android.graphics.Insets sys = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    v.setPadding(sys.left, sys.top, sys.right, sys.bottom);
+                }
+                return insets;
+            });
+        }
 
         menuButton = buildCircleButton("⋮", 38, 19);
         menuButton.setAlpha(0.65f);
-        menuButton.setOnClickListener(v -> showControlMenu());
-        menuButton.setOnLongClickListener(v -> {
-            refreshCurrentMode();
-            return true;
-        });
+        setupDraggableMenuButton();
 
         setContentView(rootLayout);
         applySystemUiInsets();
@@ -139,6 +149,63 @@ public class MainActivity extends Activity {
         appUpdater.checkOnStartupIfEnabled();
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private void setupDraggableMenuButton() {
+        final int touchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final float[] startRaw = new float[2];
+        final float[] startXY = new float[2];
+        final boolean[] dragging = new boolean[]{false};
+
+        menuButton.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    startRaw[0] = event.getRawX();
+                    startRaw[1] = event.getRawY();
+                    startXY[0] = v.getX();
+                    startXY[1] = v.getY();
+                    dragging[0] = false;
+                    v.setAlpha(0.95f);
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    float dx = event.getRawX() - startRaw[0];
+                    float dy = event.getRawY() - startRaw[1];
+                    if (!dragging[0] && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                        dragging[0] = true;
+                    }
+                    if (dragging[0]) {
+                        float maxX = Math.max(0, rootLayout.getWidth() - v.getWidth());
+                        float maxY = Math.max(0, rootLayout.getHeight() - v.getHeight());
+                        float nx = Math.max(0, Math.min(maxX, startXY[0] + dx));
+                        float ny = Math.max(0, Math.min(maxY, startXY[1] + dy));
+                        v.setX(nx);
+                        v.setY(ny);
+                    }
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    v.setAlpha(0.65f);
+                    if (!dragging[0]) {
+                        showControlMenu();
+                    } else {
+                        // Snap cleanly to nearest horizontal edge and remember position
+                        int parentW = rootLayout.getWidth();
+                        int margin = dp(10);
+                        float targetX = (v.getX() + v.getWidth() / 2f) < parentW / 2f
+                                ? margin
+                                : Math.max(margin, parentW - v.getWidth() - margin);
+                        float targetY = v.getY();
+                        v.animate().x(targetX).setDuration(140).start();
+                        appPrefs.edit()
+                                .putFloat("menu_btn_x", targetX)
+                                .putFloat("menu_btn_y", targetY)
+                                .apply();
+                    }
+                    return true;
+            }
+            return false;
+        });
+    }
+
     private void attachMenuButton() {
         if (menuButton.getParent() != null) {
             ((ViewGroup) menuButton.getParent()).removeView(menuButton);
@@ -146,8 +213,21 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams btnParams = new FrameLayout.LayoutParams(
                 dp(38), dp(38), Gravity.TOP | Gravity.END);
         btnParams.topMargin = dp(12);
-        btnParams.rightMargin = dp(12);
+        btnParams.rightMargin = dp(10);
         rootLayout.addView(menuButton, btnParams);
+
+        if (appPrefs.contains("menu_btn_x") && appPrefs.contains("menu_btn_y")) {
+            final float savedX = appPrefs.getFloat("menu_btn_x", -1f);
+            final float savedY = appPrefs.getFloat("menu_btn_y", -1f);
+            menuButton.post(() -> {
+                if (savedX >= 0 && savedY >= 0) {
+                    float maxX = Math.max(0, rootLayout.getWidth() - menuButton.getWidth());
+                    float maxY = Math.max(0, rootLayout.getHeight() - menuButton.getHeight());
+                    menuButton.setX(Math.min(savedX, maxX));
+                    menuButton.setY(Math.min(savedY, maxY));
+                }
+            });
+        }
     }
 
     // ==================== NATIVE MODE ====================
@@ -405,7 +485,8 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
 
         webView.setWebViewClient(new AdBlockWebViewClient());
-        webView.setWebChromeClient(new ReelsWebChromeClient());
+        webChromeClient = new ReelsWebChromeClient();
+        webView.setWebChromeClient(webChromeClient);
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) ->
                 enqueueDownload(url, userAgent, contentDisposition, mimetype));
         webView.setOnLongClickListener(v -> {
@@ -464,6 +545,31 @@ public class MainActivity extends Activity {
             super.onPageFinished(view, url);
             injectCosmeticScript();
         }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request,
+                                    android.webkit.WebResourceError error) {
+            super.onReceivedError(view, request, error);
+            if (request != null && request.isForMainFrame()) {
+                toast("页面加载失败，可点击悬浮按钮刷新");
+            }
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            toast("页面进程已恢复，正在重新加载…");
+            if (webView != null) {
+                ViewGroup parent = (ViewGroup) webView.getParent();
+                if (parent != null) parent.removeView(webView);
+                try {
+                    webView.destroy();
+                } catch (Exception ignored) {
+                }
+                webView = null;
+            }
+            activateWebMode();
+            return true;
+        }
     }
 
     private class ReelsWebChromeClient extends WebChromeClient {
@@ -474,6 +580,9 @@ public class MainActivity extends Activity {
 
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
+            if (newProgress >= 20 && newProgress <= 60) {
+                injectCosmeticScript();
+            }
             if (webProgressBar == null) return;
             if (newProgress >= 100) {
                 webProgressBar.setVisibility(View.GONE);
@@ -489,10 +598,12 @@ public class MainActivity extends Activity {
                 callback.onCustomViewHidden();
                 return;
             }
+            inFullscreenVideo = true;
             customVideoView = view;
             customViewCallback = callback;
             webView.setVisibility(View.GONE);
             menuButton.setVisibility(View.GONE);
+            rootLayout.setPadding(0, 0, 0, 0);
             rootLayout.addView(view, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             enterImmersiveMode();
@@ -501,6 +612,7 @@ public class MainActivity extends Activity {
         @Override
         public void onHideCustomView() {
             if (customVideoView == null) return;
+            inFullscreenVideo = false;
             rootLayout.removeView(customVideoView);
             customVideoView = null;
             if (customViewCallback != null) {
@@ -509,6 +621,7 @@ public class MainActivity extends Activity {
             }
             webView.setVisibility(View.VISIBLE);
             menuButton.setVisibility(View.VISIBLE);
+            rootLayout.requestApplyInsets();
             applySystemUiInsets();
         }
     }
@@ -798,8 +911,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (customVideoView != null) {
-            new ReelsWebChromeClient().onHideCustomView();
+        if (customVideoView != null && webChromeClient != null) {
+            webChromeClient.onHideCustomView();
             return;
         }
         if (!nativeMode && webView != null && webView.canGoBack()) {
@@ -827,6 +940,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (nativeMode && reelsPlayer != null) reelsPlayer.resume();
         if (!nativeMode && webView != null) webView.onResume();
+        if (appUpdater != null) appUpdater.onHostResume();
     }
 
     @Override

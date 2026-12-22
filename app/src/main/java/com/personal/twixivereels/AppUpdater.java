@@ -50,6 +50,7 @@ public class AppUpdater {
     private final Activity activity;
     private final SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean pendingInstallAfterPermission = false;
 
     public static class ReleaseInfo {
         public final String tagName;
@@ -358,26 +359,43 @@ public class AppUpdater {
         throw new Exception("重定向次数过多");
     }
 
+    public void onHostResume() {
+        if (!pendingInstallAfterPermission) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || activity.getPackageManager().canRequestPackageInstalls()) {
+            File apk = ApkFileProvider.getUpdateFile(activity);
+            if (apk.exists() && apk.length() > 0) {
+                pendingInstallAfterPermission = false;
+                triggerInstall();
+            }
+        }
+    }
+
     private void triggerInstall() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !activity.getPackageManager().canRequestPackageInstalls()) {
             new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("需要允许安装未知应用")
-                    .setMessage("安装包已下载完成。\n请在系统设置中允许「TwiXive Reels」安装应用，返回后再次点击「检查更新」或重新下载安装。")
+                    .setMessage("安装包已下载完成。\n请在系统设置中允许「TwiXive Reels」安装应用，返回后将自动继续安装。")
                     .setPositiveButton("去设置", (d, w) -> {
+                        pendingInstallAfterPermission = true;
                         try {
                             Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                     Uri.parse("package:" + activity.getPackageName()));
                             activity.startActivity(intent);
                         } catch (Exception e) {
+                            pendingInstallAfterPermission = false;
                             toast("无法打开系统设置");
                         }
                     })
-                    .setNegativeButton("取消", null)
+                    .setNegativeButton("取消", (d, w) -> pendingInstallAfterPermission = false)
                     .show();
             return;
         }
 
+        pendingInstallAfterPermission = false;
         try {
             Uri apkUri = ApkFileProvider.getUpdateUri();
             Intent installIntent = new Intent(Intent.ACTION_VIEW);

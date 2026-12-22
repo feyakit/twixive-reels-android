@@ -62,7 +62,7 @@ public class AdBlocker {
             "/ad-delivery-",
             "/insight/im-uid",
             "/insight/infomark",
-            "/pc-runtime/",
+            "/pc-runtime/insight/",
             "bnc_ad_",
             "mdomain=twixive.net"
     };

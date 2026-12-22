@@ -242,32 +242,28 @@
       }
     }
 
-    // 4) Hide suspicious fixed/sticky overlay ad bars pointing to third-party domains
-    const allEls = root.querySelectorAll('div, aside, section');
+    // 4) Hide suspicious fixed/sticky overlay ad bars (targeted query avoids layout thrashing)
+    const allEls = root.querySelectorAll('div[style*="fixed"], div[style*="sticky"], aside, div[class*="fixed"], div[class*="sticky"]');
     for (let i = 0; i < allEls.length; i++) {
       const el = allEls[i];
       if (el.dataset && el.dataset.__twixiveChecked) continue;
-      const st = window.getComputedStyle(el);
-      if (st.position === 'fixed' || st.position === 'sticky') {
-        if (hasVideoInside(el)) continue;
-        const a = el.querySelector('a[href]');
-        if (a) {
-          const host = getHost(a.href);
-          if (isAdUrl(a.href) || (a.target === '_blank' && host && !isSafeHost(host))) {
-            hideElement(el);
-            continue;
-          }
+      if (el.dataset) el.dataset.__twixiveChecked = '1';
+      if (hasVideoInside(el)) continue;
+      const a = el.querySelector('a[href]');
+      if (a) {
+        const host = getHost(a.href);
+        if (isAdUrl(a.href) || (a.target === '_blank' && host && !isSafeHost(host))) {
+          hideElement(el);
         }
       }
-      if (el.dataset) el.dataset.__twixiveChecked = '1';
     }
 
     // 5) Keep videos playing inline smoothly
-    const videos = root.querySelectorAll('video');
+    const videos = root.querySelectorAll('video:not([playsinline])');
     for (let i = 0; i < videos.length; i++) {
       const v = videos[i];
-      if (!v.hasAttribute('playsinline')) v.setAttribute('playsinline', '');
-      if (!v.hasAttribute('webkit-playsinline')) v.setAttribute('webkit-playsinline', '');
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
     }
   }
 
@@ -290,15 +286,14 @@
   injectStyle();
   cleanNode(document);
 
-  let scheduled = false;
+  let timer = null;
   const observer = new MutationObserver(function () {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(function () {
-      scheduled = false;
+    if (timer) return;
+    timer = setTimeout(function () {
+      timer = null;
       injectStyle();
       cleanNode(document);
-    });
+    }, 250);
   });
 
   if (document.documentElement) {
@@ -312,5 +307,5 @@
   setInterval(function () {
     injectStyle();
     cleanNode(document);
-  }, 1500);
+  }, 2500);
 })();
