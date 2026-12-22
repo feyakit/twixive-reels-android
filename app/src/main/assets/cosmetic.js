@@ -162,30 +162,30 @@
       pointer-events: none !important;
     }
 
-    /* GPU-composited smoothing for Reels vertical swipe animations & instant tap feedback */
+    /* Silky GPU-composited Reels transitions (no harsh mandatory lock or dim blink) */
     video {
-      transform: translate3d(0, 0, 0);
+      transform: translate3d(0, 0, 0) scale(1);
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
       will-change: transform, opacity;
-      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 340ms cubic-bezier(0.16, 1, 0.3, 1),
+                  opacity 280ms cubic-bezier(0.16, 1, 0.3, 1);
     }
-    video.__tx-loading {
-      opacity: 0.35;
+    video.__tx-entering {
+      transform: translate3d(0, 0, 0) scale(0.972);
+      opacity: 0.86;
     }
-    video.__tx-ready {
+    video.__tx-settled {
+      transform: translate3d(0, 0, 0) scale(1);
       opacity: 1;
     }
     [class*="snap-y"], [style*="scroll-snap-type"] {
       -webkit-overflow-scrolling: touch;
       overscroll-behavior-y: contain;
-      scroll-snap-type: y mandatory;
     }
     [class*="snap-start"], [class*="snap-center"], [style*="scroll-snap-align"] {
-      scroll-snap-stop: always;
       transform: translate3d(0, 0, 0);
       backface-visibility: hidden;
-      contain: layout style paint;
     }
     *::-webkit-scrollbar {
       display: none !important;
@@ -319,8 +319,23 @@
       }
     }
 
-    // 5) Keep videos playing inline smoothly with soft fade-in on frame ready
+    // 5) Keep videos playing inline smoothly with gentle expo-out settle on enter
     const videos = root.querySelectorAll('video');
+    if (videos.length > 0 && !window.__txVideoIO && 'IntersectionObserver' in window) {
+      window.__txVideoIO = new IntersectionObserver(function (entries) {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const v = entry.target;
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.45) {
+            v.classList.remove('__tx-entering');
+            v.classList.add('__tx-settled');
+          } else if (!entry.isIntersecting) {
+            v.classList.remove('__tx-settled');
+            v.classList.add('__tx-entering');
+          }
+        }
+      }, { threshold: [0, 0.45] });
+    }
     for (let i = 0; i < videos.length; i++) {
       const v = videos[i];
       if (!v.hasAttribute('playsinline')) {
@@ -329,19 +344,9 @@
       }
       if (!v.dataset || v.dataset.__txFadeBound) continue;
       v.dataset.__txFadeBound = '1';
-      if (v.readyState >= 2) {
-        v.classList.add('__tx-ready');
-      } else {
-        v.classList.add('__tx-loading');
-        const markReady = function () {
-          v.classList.remove('__tx-loading');
-          v.classList.add('__tx-ready');
-        };
-        v.addEventListener('loadeddata', markReady, { once: true });
-        v.addEventListener('canplay', markReady, { once: true });
-        v.addEventListener('playing', markReady, { once: true });
-        // Safety fallback so video never stays dim if event was missed
-        setTimeout(markReady, 1200);
+      v.classList.add('__tx-settled');
+      if (window.__txVideoIO) {
+        window.__txVideoIO.observe(v);
       }
     }
   }
