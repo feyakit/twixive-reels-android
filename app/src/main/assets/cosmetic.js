@@ -161,6 +161,20 @@
       overflow: hidden !important;
       pointer-events: none !important;
     }
+
+    /* GPU-composited smoothing for Reels videos & instant tap feedback */
+    video {
+      transform: translate3d(0, 0, 0);
+      backface-visibility: hidden;
+      will-change: transform, opacity;
+    }
+    button, a {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      overscroll-behavior-y: contain;
+    }
   `;
 
   function injectStyle() {

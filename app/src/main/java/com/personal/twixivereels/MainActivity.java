@@ -228,7 +228,13 @@ public class MainActivity extends Activity {
                     startXY[0] = v.getX();
                     startXY[1] = v.getY();
                     dragging[0] = false;
-                    v.setAlpha(0.95f);
+                    v.animate()
+                            .scaleX(0.90f)
+                            .scaleY(0.90f)
+                            .alpha(0.95f)
+                            .setDuration(90)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .start();
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     float dx = event.getRawX() - startRaw[0];
@@ -245,7 +251,13 @@ public class MainActivity extends Activity {
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    v.setAlpha(0.60f);
+                    v.animate()
+                            .scaleX(1.0f)
+                            .scaleY(1.0f)
+                            .alpha(0.60f)
+                            .setDuration(180)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                            .start();
                     if (!dragging[0]) {
                         showControlMenu();
                     } else {
@@ -255,7 +267,11 @@ public class MainActivity extends Activity {
                                 ? margin
                                 : Math.max(margin, parentW - v.getWidth() - margin);
                         float targetY = v.getY();
-                        v.animate().x(targetX).setDuration(140).start();
+                        v.animate()
+                                .x(targetX)
+                                .setDuration(220)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                                .start();
                         appPrefs.edit()
                                 .putFloat(KEY_MENU_X, targetX)
                                 .putFloat(KEY_MENU_Y, targetY)
@@ -295,6 +311,7 @@ public class MainActivity extends Activity {
     private void initWebView() {
         webView = new WebView(this);
         webView.setBackgroundColor(BG_SLATE_950);
+        webView.setAlpha(0f);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -381,6 +398,13 @@ public class MainActivity extends Activity {
             super.onPageFinished(view, url);
             earlyInjected = true;
             injectCosmeticAndVideoPrefs();
+            if (view != null && view.getAlpha() < 1f) {
+                view.animate()
+                        .alpha(1f)
+                        .setDuration(200)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .start();
+            }
         }
 
         @Override
@@ -507,12 +531,35 @@ public class MainActivity extends Activity {
                 earlyInjected = true;
                 injectCosmeticAndVideoPrefs();
             }
+            if (view != null && view.getAlpha() < 1f && newProgress >= 65) {
+                view.animate()
+                        .alpha(1f)
+                        .setDuration(220)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .start();
+            }
             if (webProgressBar == null) return;
             if (newProgress >= 100) {
-                webProgressBar.setVisibility(View.GONE);
+                webProgressBar.setProgress(100);
+                webProgressBar.animate()
+                        .alpha(0f)
+                        .setDuration(200)
+                        .withEndAction(() -> {
+                            if (webProgressBar != null) {
+                                webProgressBar.setVisibility(View.GONE);
+                                webProgressBar.setAlpha(1f);
+                            }
+                        })
+                        .start();
             } else {
+                webProgressBar.animate().cancel();
+                webProgressBar.setAlpha(1f);
                 webProgressBar.setVisibility(View.VISIBLE);
-                webProgressBar.setProgress(newProgress);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    webProgressBar.setProgress(newProgress, true);
+                } else {
+                    webProgressBar.setProgress(newProgress);
+                }
             }
         }
 
@@ -526,10 +573,15 @@ public class MainActivity extends Activity {
             customVideoView = view;
             customViewCallback = callback;
             webView.setVisibility(View.GONE);
-            menuButton.setVisibility(View.GONE);
+            menuButton.animate().alpha(0f).setDuration(140).withEndAction(() -> {
+                if (inFullscreenVideo) menuButton.setVisibility(View.GONE);
+            }).start();
             rootLayout.setPadding(0, 0, 0, 0);
+            view.setAlpha(0f);
             rootLayout.addView(view, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            view.animate().alpha(1f).setDuration(200)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
             enterImmersiveMode();
         }
 
@@ -537,14 +589,19 @@ public class MainActivity extends Activity {
         public void onHideCustomView() {
             if (customVideoView == null) return;
             inFullscreenVideo = false;
-            rootLayout.removeView(customVideoView);
+            final View closing = customVideoView;
             customVideoView = null;
             if (customViewCallback != null) {
                 customViewCallback.onCustomViewHidden();
                 customViewCallback = null;
             }
             webView.setVisibility(View.VISIBLE);
+            webView.setAlpha(0f);
+            webView.animate().alpha(1f).setDuration(180).start();
             menuButton.setVisibility(View.VISIBLE);
+            menuButton.animate().alpha(0.60f).setDuration(180).start();
+            closing.animate().alpha(0f).setDuration(160)
+                    .withEndAction(() -> rootLayout.removeView(closing)).start();
             rootLayout.requestApplyInsets();
             applySystemUiInsets();
         }
