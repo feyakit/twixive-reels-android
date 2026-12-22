@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class AdBlocker {
@@ -135,6 +136,7 @@ public class AdBlocker {
     private final Set<String> builtInHosts = new HashSet<>();
     private final Set<String> customHosts = new HashSet<>();
     private final Set<String> customAllowHosts = new HashSet<>();
+    private final ConcurrentHashMap<String, Boolean> hostDecisionCache = new ConcurrentHashMap<>();
     private final AtomicInteger blockedCount = new AtomicInteger(0);
     private final Map<String, Boolean> recentHostDecisions =
             Collections.synchronizedMap(new LinkedHashMap<String, Boolean>(64, 0.75f, true) {
@@ -196,6 +198,7 @@ public class AdBlocker {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+        hostDecisionCache.clear();
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply();
     }
 
@@ -205,6 +208,7 @@ public class AdBlocker {
 
     public void setStrictMode(boolean strictMode) {
         this.strictMode = strictMode;
+        hostDecisionCache.clear();
         prefs.edit().putBoolean(KEY_STRICT_MODE, strictMode).apply();
     }
 
@@ -215,6 +219,7 @@ public class AdBlocker {
     public void resetBlockedCount() {
         blockedCount.set(0);
         recentHostDecisions.clear();
+        hostDecisionCache.clear();
     }
 
     public String getCustomHostsText() {
@@ -234,6 +239,7 @@ public class AdBlocker {
         if (host.isEmpty()) return;
         customAllowHosts.remove(host);
         customHosts.add(host);
+        hostDecisionCache.clear();
         prefs.edit()
                 .putString(KEY_CUSTOM_HOSTS, joinSorted(customHosts))
                 .putString(KEY_CUSTOM_ALLOW_HOSTS, joinSorted(customAllowHosts))
@@ -245,6 +251,7 @@ public class AdBlocker {
         if (host.isEmpty()) return;
         customHosts.remove(host);
         customAllowHosts.add(host);
+        hostDecisionCache.clear();
         prefs.edit()
                 .putString(KEY_CUSTOM_HOSTS, joinSorted(customHosts))
                 .putString(KEY_CUSTOM_ALLOW_HOSTS, joinSorted(customAllowHosts))
@@ -261,6 +268,7 @@ public class AdBlocker {
                 }
             }
         }
+        hostDecisionCache.clear();
         target.clear();
         target.addAll(updated);
         prefs.edit().putString(key, joinSorted(target)).apply();
@@ -321,14 +329,23 @@ public class AdBlocker {
             return false;
         }
 
+        // O(1) cached host decision for repeated third-party hosts
+        Boolean cachedDecision = hostDecisionCache.get(lowerHost);
+        if (cachedDecision != null) {
+            if (cachedDecision) blockedCount.incrementAndGet();
+            return cachedDecision;
+        }
+
         // User-defined custom allowlist overrides strict & built-in rules
         if (matchesDomainSet(lowerHost, customAllowHosts)) {
+            hostDecisionCache.put(lowerHost, Boolean.FALSE);
             recordDecision(lowerHost, false);
             return false;
         }
 
         // Explicit blocklist (custom or built-in)
         if (matchesDomainSet(lowerHost, customHosts) || matchesDomainSet(lowerHost, builtInHosts)) {
+            hostDecisionCache.put(lowerHost, Boolean.TRUE);
             blockedCount.incrementAndGet();
             recordDecision(lowerHost, true);
             return true;
@@ -346,17 +363,20 @@ public class AdBlocker {
 
         // Safe infrastructure CDNs
         if (matchesDomainSet(lowerHost, INFRA_ALLOWLIST)) {
+            hostDecisionCache.put(lowerHost, Boolean.FALSE);
             recordDecision(lowerHost, false);
             return false;
         }
 
         // Strict Mode: block ALL other unknown third-party domains (catches rotating ad networks!)
         if (strictMode) {
+            hostDecisionCache.put(lowerHost, Boolean.TRUE);
             blockedCount.incrementAndGet();
             recordDecision(lowerHost, true);
             return true;
         }
 
+        hostDecisionCache.put(lowerHost, Boolean.FALSE);
         recordDecision(lowerHost, false);
         return false;
     }

@@ -162,22 +162,23 @@
       pointer-events: none !important;
     }
 
-    /* Silky GPU-composited Reels transitions (no harsh mandatory lock or dim blink) */
+    /* Silky GPU-composited Reels transitions (VRAM-friendly for mobile WebView) */
     video {
       transform: translate3d(0, 0, 0) scale(1);
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
-      will-change: transform, opacity;
       transition: transform 340ms cubic-bezier(0.16, 1, 0.3, 1),
                   opacity 280ms cubic-bezier(0.16, 1, 0.3, 1);
     }
     video.__tx-entering {
       transform: translate3d(0, 0, 0) scale(0.972);
       opacity: 0.86;
+      will-change: transform, opacity;
     }
     video.__tx-settled {
       transform: translate3d(0, 0, 0) scale(1);
       opacity: 1;
+      will-change: transform, opacity;
     }
     [class*="snap-y"], [style*="scroll-snap-type"] {
       -webkit-overflow-scrolling: touch;
@@ -261,10 +262,12 @@
       }
     }
 
-    // 2) Hide anchors pointing to ad networks or non-safe external domains with banner images
+    // 2) Hide anchors pointing to ad networks or non-safe external domains with banner images (checked once)
     const links = root.querySelectorAll('a[href]');
     for (let i = 0; i < links.length; i++) {
       const a = links[i];
+      if (a.dataset && a.dataset.__txLinkDone) continue;
+      if (a.dataset) a.dataset.__txLinkDone = '1';
       const href = a.href || '';
       if (!href || href.startsWith('javascript:') || href.startsWith('#')) continue;
       const host = getHost(href);
@@ -272,7 +275,6 @@
         hideElement(a);
         continue;
       }
-      // If a link opens a new tab to an unknown third-party domain and contains an image (typical banner ad)
       if (a.target === '_blank' && host && !isSafeHost(host) && a.querySelector('img')) {
         if (!hasVideoInside(a)) {
           hideElement(a);
@@ -280,14 +282,15 @@
       }
     }
 
-    // 3) Hide feed cards / banners labeled "PR" / "広告" / "Sponsored" (only if not containing normal controls)
+    // 3) Hide feed cards / banners labeled "PR" / "広告" / "Sponsored" (checked once per node)
     const badges = root.querySelectorAll('span, div, p, small, label, em');
     for (let i = 0; i < badges.length; i++) {
       const b = badges[i];
+      if (b.dataset && b.dataset.__txPrDone) continue;
+      if (b.dataset) b.dataset.__txPrDone = '1';
       if (b.children.length > 0) continue;
       const txt = (b.textContent || '').trim();
       if (!txt || txt.length > 14 || !PR_BADGE_RE.test(txt)) continue;
-      // Walk up a few levels to find the enclosing ad card (stop before hiding large page wrappers)
       let container = b.parentElement;
       for (let depth = 0; depth < 4 && container && container !== document.body; depth++) {
         const cls = (container.className && typeof container.className === 'string') ? container.className.toLowerCase() : '';
@@ -319,8 +322,48 @@
       }
     }
 
-    // 5) Keep videos playing inline smoothly with gentle expo-out settle on enter
+    // 5) Smart preloading + offscreen decoder release + gentle expo-out settle
     const videos = root.querySelectorAll('video');
+    function manageVideoPreload(activeVideo) {
+      const list = document.querySelectorAll('video');
+      let activeIdx = -1;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] === activeVideo) {
+          activeIdx = i;
+          break;
+        }
+      }
+      if (activeIdx === -1) return;
+
+      for (let j = 0; j < list.length; j++) {
+        const v = list[j];
+        if (j === activeIdx) {
+          if (v.preload !== 'auto') v.preload = 'auto';
+        } else if (j === activeIdx + 1) {
+          // Aggressively preload the immediate next Reel while watching current
+          if (v.preload !== 'auto') {
+            v.preload = 'auto';
+            if (v.readyState === 0 && (v.currentSrc || v.src) && !(v.dataset && v.dataset.__txPreloaded)) {
+              if (v.dataset) v.dataset.__txPreloaded = '1';
+              try { v.load(); } catch (e) {}
+            }
+          }
+        } else if (j === activeIdx + 2 || j === activeIdx - 1) {
+          // Keep nearby videos warm with metadata only
+          if (v.preload !== 'metadata') v.preload = 'metadata';
+          if (!v.paused && j !== activeIdx) {
+            try { v.pause(); } catch (e) {}
+          }
+        } else {
+          // Pause distant offscreen videos to free hardware decoder & bandwidth
+          if (!v.paused) {
+            try { v.pause(); } catch (e) {}
+          }
+          if (v.preload === 'auto') v.preload = 'none';
+        }
+      }
+    }
+
     if (videos.length > 0 && !window.__txVideoIO && 'IntersectionObserver' in window) {
       window.__txVideoIO = new IntersectionObserver(function (entries) {
         for (let i = 0; i < entries.length; i++) {
@@ -329,6 +372,7 @@
           if (entry.isIntersecting && entry.intersectionRatio >= 0.45) {
             v.classList.remove('__tx-entering');
             v.classList.add('__tx-settled');
+            manageVideoPreload(v);
           } else if (!entry.isIntersecting) {
             v.classList.remove('__tx-settled');
             v.classList.add('__tx-entering');
@@ -347,6 +391,9 @@
       v.classList.add('__tx-settled');
       if (window.__txVideoIO) {
         window.__txVideoIO.observe(v);
+      }
+      if (i === 1 && v.preload !== 'auto') {
+        v.preload = 'auto';
       }
     }
   }
@@ -394,7 +441,7 @@
       if (document.hidden) return;
       injectStyle();
       cleanNode(document);
-    }, 300);
+    }, 350);
   });
 
   if (document.documentElement) {
@@ -410,5 +457,5 @@
     injectStyle();
     injectPreconnects();
     cleanNode(document);
-  }, 2500);
+  }, 3000);
 })();
