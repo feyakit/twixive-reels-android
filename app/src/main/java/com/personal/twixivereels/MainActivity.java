@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -20,15 +21,19 @@ import android.os.Message;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -36,7 +41,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -49,25 +53,45 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity {
 
+    private static final int BG_SLATE_950 = 0xFF020617;
     private static final String PREFS_NAME = "twixive_app_prefs";
-    private static final String KEY_NATIVE_MODE = "native_mode";
     private static final String KEY_SOURCE_URL = "source_url";
+    private static final String KEY_GLOBAL_MUTE = "global_mute";
+    private static final String KEY_PLAYBACK_SPEED = "playback_speed";
+    private static final String KEY_MENU_X = "menu_btn_x";
+    private static final String KEY_MENU_Y = "menu_btn_y";
+
+    private static final float[] SPEED_STEPS = new float[]{0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    private static final String[] SPEED_LABELS = new String[]{"0.75×", "1.0×（正常）", "1.25×", "1.5×", "2.0×"};
 
     private static final String[] SOURCE_LABELS = new String[]{
             "Reels 连播",
             "24小时榜单",
-            "周榜",
-            "月榜"
+            "3天榜单",
+            "7天榜单",
+            "热门视频",
+            "热门博主",
+            "最新视频",
+            "下载器 / 首页",
+            "收藏夹 (Archives)",
+            "已隐藏 (Hidden)"
     };
     private static final String[] SOURCE_URLS = new String[]{
             "https://twixive.net/reels",
             "https://twixive.net/ranking/24h",
-            "https://twixive.net/ranking/week",
-            "https://twixive.net/ranking/month"
+            "https://twixive.net/ranking/3days",
+            "https://twixive.net/ranking/7days",
+            "https://twixive.net/trend/videos",
+            "https://twixive.net/trend/users",
+            "https://twixive.net/new",
+            "https://twixive.net/home",
+            "https://twixive.net/archives",
+            "https://twixive.net/hidden"
     };
 
     private static final WebResourceResponse EMPTY_RESPONSE =
@@ -76,33 +100,22 @@ public class MainActivity extends Activity {
 
     private SharedPreferences appPrefs;
     private FrameLayout rootLayout;
-
-    // Native mode components (default — zero WebView rendering lag, zero web ads)
-    private ReelsPlayerView reelsPlayer;
-    private VideoFeedExtractor feedExtractor;
-    private TextView statusPill;
-    private LinearLayout nativeActionsCol;
-    private TextView muteBtn;
-    private TextView scaleBtn;
-    private TextView emptyHintView;
-
-    // Fallback WebView mode components (lazy-created only when user switches to web mode)
     private WebView webView;
     private ProgressBar webProgressBar;
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private ReelsWebChromeClient webChromeClient;
-
     private TextView menuButton;
+
     private AdBlocker adBlocker;
     private AppUpdater appUpdater;
     private String cosmeticJs = "";
 
-    private boolean nativeMode = false;
     private boolean inFullscreenVideo = false;
+    private boolean globalMute = false;
+    private float playbackSpeed = 1.0f;
     private String currentSourceUrl = SOURCE_URLS[0];
     private long lastBackPressMs = 0L;
-    private boolean loadingMore = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -110,26 +123,26 @@ public class MainActivity extends Activity {
 
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        window.setStatusBarColor(Color.BLACK);
-        window.setNavigationBarColor(Color.BLACK);
+        window.setStatusBarColor(BG_SLATE_950);
+        window.setNavigationBarColor(BG_SLATE_950);
 
         appPrefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        nativeMode = false;
         currentSourceUrl = appPrefs.getString(KEY_SOURCE_URL, SOURCE_URLS[0]);
+        globalMute = appPrefs.getBoolean(KEY_GLOBAL_MUTE, false);
+        playbackSpeed = appPrefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f);
 
         adBlocker = new AdBlocker(this);
         appUpdater = new AppUpdater(this);
-        feedExtractor = new VideoFeedExtractor(this, adBlocker);
         cosmeticJs = loadAssetText("cosmetic.js");
 
         rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(Color.BLACK);
+        rootLayout.setBackgroundColor(BG_SLATE_950);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
                 if (inFullscreenVideo) {
                     v.setPadding(0, 0, 0, 0);
                 } else {
-                    android.graphics.Insets sys = insets.getInsets(
+                    Insets sys = insets.getInsets(
                             WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                     v.setPadding(sys.left, sys.top, sys.right, sys.bottom);
                 }
@@ -137,28 +150,73 @@ public class MainActivity extends Activity {
             });
         }
 
-        menuButton = buildCircleButton("⋮", 38, 19);
-        menuButton.setAlpha(0.65f);
+        menuButton = buildFloatingMenuButton();
         setupDraggableMenuButton();
 
         setContentView(rootLayout);
         applySystemUiInsets();
+        initWebView();
+        attachMenuButton();
 
-        activateWebMode();
+        if (!handleShareIntent(getIntent())) {
+            if (savedInstanceState != null) {
+                webView.restoreState(savedInstanceState);
+            } else {
+                webView.loadUrl(currentSourceUrl);
+            }
+        }
 
         appUpdater.checkOnStartupIfEnabled();
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShareIntent(intent);
+    }
+
+    private boolean handleShareIntent(Intent intent) {
+        if (intent == null) return false;
+        if (Intent.ACTION_SEND.equals(intent.getAction()) && "text/plain".equals(intent.getType())) {
+            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (shared != null && !shared.trim().isEmpty()) {
+                copyToClipboard(shared.trim());
+                toast("已复制分享链接，请在首页粘贴解析");
+                if (webView != null) {
+                    webView.loadUrl("https://twixive.net/home");
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private TextView buildFloatingMenuButton() {
+        TextView btn = new TextView(this);
+        btn.setText("⋮");
+        btn.setTextColor(0xFFF8FAFC);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        btn.setGravity(Gravity.CENTER);
+        btn.setAlpha(0.60f);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0xB30F172A);
+        bg.setStroke(dp(1), 0x40FFFFFF);
+        btn.setBackground(bg);
+        return btn;
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private void setupDraggableMenuButton() {
-        final int touchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         final float[] startRaw = new float[2];
         final float[] startXY = new float[2];
         final boolean[] dragging = new boolean[]{false};
 
         menuButton.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_DOWN:
                     startRaw[0] = event.getRawX();
                     startRaw[1] = event.getRawY();
                     startXY[0] = v.getX();
@@ -166,7 +224,7 @@ public class MainActivity extends Activity {
                     dragging[0] = false;
                     v.setAlpha(0.95f);
                     return true;
-                case android.view.MotionEvent.ACTION_MOVE:
+                case MotionEvent.ACTION_MOVE:
                     float dx = event.getRawX() - startRaw[0];
                     float dy = event.getRawY() - startRaw[1];
                     if (!dragging[0] && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
@@ -175,19 +233,16 @@ public class MainActivity extends Activity {
                     if (dragging[0]) {
                         float maxX = Math.max(0, rootLayout.getWidth() - v.getWidth());
                         float maxY = Math.max(0, rootLayout.getHeight() - v.getHeight());
-                        float nx = Math.max(0, Math.min(maxX, startXY[0] + dx));
-                        float ny = Math.max(0, Math.min(maxY, startXY[1] + dy));
-                        v.setX(nx);
-                        v.setY(ny);
+                        v.setX(Math.max(0, Math.min(maxX, startXY[0] + dx)));
+                        v.setY(Math.max(0, Math.min(maxY, startXY[1] + dy)));
                     }
                     return true;
-                case android.view.MotionEvent.ACTION_UP:
-                case android.view.MotionEvent.ACTION_CANCEL:
-                    v.setAlpha(0.65f);
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.setAlpha(0.60f);
                     if (!dragging[0]) {
                         showControlMenu();
                     } else {
-                        // Snap cleanly to nearest horizontal edge and remember position
                         int parentW = rootLayout.getWidth();
                         int margin = dp(10);
                         float targetX = (v.getX() + v.getWidth() / 2f) < parentW / 2f
@@ -196,8 +251,8 @@ public class MainActivity extends Activity {
                         float targetY = v.getY();
                         v.animate().x(targetX).setDuration(140).start();
                         appPrefs.edit()
-                                .putFloat("menu_btn_x", targetX)
-                                .putFloat("menu_btn_y", targetY)
+                                .putFloat(KEY_MENU_X, targetX)
+                                .putFloat(KEY_MENU_Y, targetY)
                                 .apply();
                     }
                     return true;
@@ -216,9 +271,9 @@ public class MainActivity extends Activity {
         btnParams.rightMargin = dp(10);
         rootLayout.addView(menuButton, btnParams);
 
-        if (appPrefs.contains("menu_btn_x") && appPrefs.contains("menu_btn_y")) {
-            final float savedX = appPrefs.getFloat("menu_btn_x", -1f);
-            final float savedY = appPrefs.getFloat("menu_btn_y", -1f);
+        if (appPrefs.contains(KEY_MENU_X) && appPrefs.contains(KEY_MENU_Y)) {
+            final float savedX = appPrefs.getFloat(KEY_MENU_X, -1f);
+            final float savedY = appPrefs.getFloat(KEY_MENU_Y, -1f);
             menuButton.post(() -> {
                 if (savedX >= 0 && savedY >= 0) {
                     float maxX = Math.max(0, rootLayout.getWidth() - menuButton.getWidth());
@@ -230,236 +285,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ==================== NATIVE MODE ====================
-
-    private void activateNativeMode() {
-        nativeMode = true;
-        appPrefs.edit().putBoolean(KEY_NATIVE_MODE, true).apply();
-
-        if (webView != null) {
-            webView.onPause();
-            webView.setVisibility(View.GONE);
-        }
-        if (webProgressBar != null) {
-            webProgressBar.setVisibility(View.GONE);
-        }
-
-        if (reelsPlayer == null) {
-            buildNativeUi();
-        }
-        reelsPlayer.setVisibility(View.VISIBLE);
-        statusPill.setVisibility(View.VISIBLE);
-        nativeActionsCol.setVisibility(View.VISIBLE);
-        attachMenuButton();
-
-        if (reelsPlayer.getItemCount() == 0) {
-            loadNativeFeed(currentSourceUrl);
-        } else {
-            reelsPlayer.resume();
-        }
-    }
-
-    private void buildNativeUi() {
-        reelsPlayer = new ReelsPlayerView(this);
-        reelsPlayer.setListener(new ReelsPlayerView.Listener() {
-            @Override
-            public void onIndexChanged(int index, int total, ReelItem item) {
-                statusPill.setText((index + 1) + " / " + total);
-                emptyHintView.setVisibility(View.GONE);
-            }
-
-            @Override
-            public void onNearEnd(int index, int total) {
-                if (!loadingMore) {
-                    loadingMore = true;
-                    feedExtractor.loadMore(extractorListener);
-                }
-            }
-
-            @Override
-            public void onError(String message) {
-                toast(message);
-            }
-        });
-        rootLayout.addView(reelsPlayer, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // Subtle empty/loading hint
-        emptyHintView = new TextView(this);
-        emptyHintView.setText("正在加载纯净原生视频流…");
-        emptyHintView.setTextColor(Color.argb(200, 255, 255, 255));
-        emptyHintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        emptyHintView.setGravity(Gravity.CENTER);
-        emptyHintView.setPadding(dp(24), dp(12), dp(24), dp(12));
-        rootLayout.addView(emptyHintView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-
-        // Top-left status pill
-        statusPill = new TextView(this);
-        statusPill.setText("加载中…");
-        statusPill.setTextColor(Color.WHITE);
-        statusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        statusPill.setPadding(dp(10), dp(5), dp(10), dp(5));
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setCornerRadius(dp(14));
-        pillBg.setColor(Color.argb(140, 20, 20, 26));
-        statusPill.setBackground(pillBg);
-        statusPill.setOnClickListener(v -> showSourcePicker());
-        FrameLayout.LayoutParams pillParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.START);
-        pillParams.topMargin = dp(14);
-        pillParams.leftMargin = dp(12);
-        rootLayout.addView(statusPill, pillParams);
-
-        // Right-side floating action rail
-        nativeActionsCol = new LinearLayout(this);
-        nativeActionsCol.setOrientation(LinearLayout.VERTICAL);
-        nativeActionsCol.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        muteBtn = buildCircleButton("🔊", 42, 18);
-        muteBtn.setOnClickListener(v -> {
-            reelsPlayer.toggleMute();
-            muteBtn.setText(reelsPlayer.isMuted() ? "🔇" : "🔊");
-        });
-        addActionButton(muteBtn);
-
-        scaleBtn = buildCircleButton("⛶", 42, 18);
-        scaleBtn.setOnClickListener(v -> {
-            reelsPlayer.toggleScaleMode();
-            toast(reelsPlayer.isCropToFill() ? "已切换：铺满裁剪" : "已切换：完整显示");
-        });
-        addActionButton(scaleBtn);
-
-        TextView dlBtn = buildCircleButton("⬇", 42, 18);
-        dlBtn.setOnClickListener(v -> {
-            ReelItem cur = reelsPlayer.getCurrentItem();
-            if (cur != null) {
-                enqueueDownload(cur.videoUrl, null, null, "video/mp4");
-            } else {
-                toast("当前没有可下载的视频");
-            }
-        });
-        addActionButton(dlBtn);
-
-        TextView refreshBtn = buildCircleButton("↻", 42, 20);
-        refreshBtn.setOnClickListener(v -> loadNativeFeed(currentSourceUrl));
-        addActionButton(refreshBtn);
-
-        FrameLayout.LayoutParams railParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.END);
-        railParams.rightMargin = dp(12);
-        railParams.bottomMargin = dp(48);
-        rootLayout.addView(nativeActionsCol, railParams);
-    }
-
-    private void addActionButton(View v) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(42));
-        lp.bottomMargin = dp(14);
-        nativeActionsCol.addView(v, lp);
-    }
-
-    private TextView buildCircleButton(String label, int sizeDp, int textSp) {
-        TextView btn = new TextView(this);
-        btn.setText(label);
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
-        btn.setGravity(Gravity.CENTER);
-        btn.setAlpha(0.80f);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.argb(145, 20, 20, 26));
-        bg.setStroke(dp(1), Color.argb(85, 255, 255, 255));
-        btn.setBackground(bg);
-        return btn;
-    }
-
-    private final VideoFeedExtractor.Listener extractorListener = new VideoFeedExtractor.Listener() {
-        @Override
-        public void onVideosFound(List<ReelItem> newItems, int totalCount) {
-            if (!nativeMode || reelsPlayer == null) return;
-            emptyHintView.setVisibility(View.GONE);
-            reelsPlayer.appendItems(newItems);
-            if (reelsPlayer.getCurrentIndex() >= 0) {
-                statusPill.setText((reelsPlayer.getCurrentIndex() + 1) + " / " + reelsPlayer.getItemCount());
-            } else {
-                statusPill.setText("已找到 " + totalCount + " 条");
-            }
-        }
-
-        @Override
-        public void onStatus(String message) {
-            if (!nativeMode) return;
-            if (reelsPlayer != null && reelsPlayer.getItemCount() == 0) {
-                emptyHintView.setVisibility(View.VISIBLE);
-                emptyHintView.setText(message);
-                statusPill.setText(message);
-            }
-        }
-
-        @Override
-        public void onFinished(int totalCount, String errorMessage) {
-            loadingMore = false;
-            if (!nativeMode) return;
-            if (totalCount == 0 && errorMessage != null) {
-                emptyHintView.setVisibility(View.VISIBLE);
-                emptyHintView.setText(errorMessage);
-                statusPill.setText("暂无视频");
-                new AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("未获取到视频直链")
-                        .setMessage(errorMessage)
-                        .setPositiveButton("切换到网页模式", (d, w) -> activateWebMode())
-                        .setNeutralButton("换个榜单", (d, w) -> showSourcePicker())
-                        .setNegativeButton("重试", (d, w) -> loadNativeFeed(currentSourceUrl))
-                        .show();
-            }
-        }
-    };
-
-    private void loadNativeFeed(String sourceUrl) {
-        currentSourceUrl = sourceUrl;
-        appPrefs.edit().putString(KEY_SOURCE_URL, sourceUrl).apply();
-        loadingMore = false;
-        if (reelsPlayer != null) {
-            reelsPlayer.clearItems();
-        }
-        emptyHintView.setVisibility(View.VISIBLE);
-        emptyHintView.setText("正在解析无广告视频流…");
-        statusPill.setText("解析中…");
-        feedExtractor.loadFeed(sourceUrl, extractorListener);
-    }
-
-    // ==================== FALLBACK WEB MODE ====================
-
-    private void activateWebMode() {
-        nativeMode = false;
-        appPrefs.edit().putBoolean(KEY_NATIVE_MODE, false).apply();
-
-        feedExtractor.stop();
-        if (reelsPlayer != null) {
-            reelsPlayer.pause();
-            reelsPlayer.setVisibility(View.GONE);
-        }
-        if (statusPill != null) statusPill.setVisibility(View.GONE);
-        if (nativeActionsCol != null) nativeActionsCol.setVisibility(View.GONE);
-        if (emptyHintView != null) emptyHintView.setVisibility(View.GONE);
-
-        if (webView == null) {
-            buildWebUi();
-        }
-        webView.setVisibility(View.VISIBLE);
-        webView.onResume();
-        if (webView.getUrl() == null || webView.getUrl().isEmpty()) {
-            webView.loadUrl(currentSourceUrl);
-        }
-        attachMenuButton();
-    }
-
     @SuppressLint("SetJavaScriptEnabled")
-    private void buildWebUi() {
+    private void initWebView() {
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.BLACK);
+        webView.setBackgroundColor(BG_SLATE_950);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -510,7 +339,7 @@ public class MainActivity extends Activity {
         webProgressBar.setProgress(0);
         webProgressBar.setVisibility(View.GONE);
         rootLayout.addView(webProgressBar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.TOP));
     }
 
     private class AdBlockWebViewClient extends WebViewClient {
@@ -531,18 +360,17 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             super.onPageStarted(view, url, favicon);
-            injectCosmeticScript();
+            injectCosmeticAndVideoPrefs();
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
-            injectCosmeticScript();
+            injectCosmeticAndVideoPrefs();
         }
 
         @Override
-        public void onReceivedError(WebView view, WebResourceRequest request,
-                                    android.webkit.WebResourceError error) {
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             super.onReceivedError(view, request, error);
             if (request != null && request.isForMainFrame()) {
                 toast("页面加载失败，可点击悬浮按钮刷新");
@@ -550,25 +378,24 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             toast("页面进程已恢复，正在重新加载…");
             if (webView != null) {
                 ViewGroup parent = (ViewGroup) webView.getParent();
                 if (parent != null) parent.removeView(webView);
-                try {
-                    webView.destroy();
-                } catch (Exception ignored) {
-                }
+                try { webView.destroy(); } catch (Exception ignored) {}
                 webView = null;
             }
-            activateWebMode();
+            initWebView();
+            attachMenuButton();
+            webView.loadUrl(currentSourceUrl);
             return true;
         }
     }
 
     private boolean isSocialHost(String host) {
         if (host == null) return false;
-        String h = host.toLowerCase(java.util.Locale.ROOT);
+        String h = host.toLowerCase(Locale.ROOT);
         return h.equals("x.com") || h.endsWith(".x.com")
                 || h.equals("twitter.com") || h.endsWith(".twitter.com")
                 || h.equals("t.co");
@@ -576,7 +403,7 @@ public class MainActivity extends Activity {
 
     private boolean isFirstPartyHost(String host) {
         if (host == null) return false;
-        String h = host.toLowerCase(java.util.Locale.ROOT);
+        String h = host.toLowerCase(Locale.ROOT);
         return h.equals("twixive.net") || h.endsWith(".twixive.net");
     }
 
@@ -587,17 +414,11 @@ public class MainActivity extends Activity {
             if (!hasGesture) return true;
             try {
                 Intent intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
-                String pkg = intent.getPackage();
                 String fallback = intent.getStringExtra("browser_fallback_url");
-                if ("com.twitter.android".equals(pkg) && fallback != null && fallback.startsWith("https://")) {
-                    openExternal(fallback);
-                    return true;
-                }
                 if (fallback != null && fallback.startsWith("https://")) {
                     return handleNavigationUri(Uri.parse(fallback), true);
                 }
-            } catch (Exception ignored) {
-            }
+            } catch (Exception ignored) {}
             return true;
         }
         if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
@@ -608,23 +429,15 @@ public class MainActivity extends Activity {
         }
         String host = uri.getHost();
         if (isFirstPartyHost(host)) {
-            // Internal navigation: load right inside the main WebView
-            if (webView != null && uri.toString().startsWith("https://")) {
-                return false;
-            }
-            return true;
+            return !uri.toString().startsWith("https://");
         }
         if (isSocialHost(host)) {
-            // User tapped an X/Twitter link — open in X app / system browser
             if (!hasGesture) return true;
             toast("正在打开 " + host + "…");
             openExternal(uri.toString());
             return true;
         }
-        // Any other third-party domain
-        if (!hasGesture) {
-            return true;
-        }
+        if (!hasGesture) return true;
         showExternalLinkPrompt(uri);
         return true;
     }
@@ -632,11 +445,9 @@ public class MainActivity extends Activity {
     private class ReelsWebChromeClient extends WebChromeClient {
         @Override
         public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-            // Always block background / non-user-gesture popups and popunders
             if (!isUserGesture || resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
                 return false;
             }
-            // Route legitimate user-clicked target="_blank" links safely through handleNavigationUri
             final WebView tempWebView = new WebView(MainActivity.this);
             tempWebView.setWebViewClient(new WebViewClient() {
                 private boolean handled = false;
@@ -645,12 +456,7 @@ public class MainActivity extends Activity {
                 public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                     if (handled || req == null || req.getUrl() == null) return true;
                     handled = true;
-                    Uri target = req.getUrl();
-                    if (isFirstPartyHost(target.getHost()) && !adBlocker.shouldBlock(target)) {
-                        if (webView != null) webView.loadUrl(target.toString());
-                    } else {
-                        handleNavigationUri(target, true);
-                    }
+                    routeNewWindowTarget(req.getUrl());
                     v.post(v::destroy);
                     return true;
                 }
@@ -662,12 +468,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     handled = true;
-                    Uri target = Uri.parse(url);
-                    if (isFirstPartyHost(target.getHost()) && !adBlocker.shouldBlock(target)) {
-                        if (webView != null) webView.loadUrl(target.toString());
-                    } else {
-                        handleNavigationUri(target, true);
-                    }
+                    routeNewWindowTarget(Uri.parse(url));
                     v.stopLoading();
                     v.post(v::destroy);
                 }
@@ -678,10 +479,18 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        private void routeNewWindowTarget(Uri target) {
+            if (isFirstPartyHost(target.getHost()) && !adBlocker.shouldBlock(target)) {
+                if (webView != null) webView.loadUrl(target.toString());
+            } else {
+                handleNavigationUri(target, true);
+            }
+        }
+
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
-            if (newProgress >= 20 && newProgress <= 60) {
-                injectCosmeticScript();
+            if (newProgress >= 20 && newProgress <= 65) {
+                injectCosmeticAndVideoPrefs();
             }
             if (webProgressBar == null) return;
             if (newProgress >= 100) {
@@ -726,38 +535,35 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void injectCosmeticScript() {
-        if (webView != null && adBlocker.isEnabled() && cosmeticJs != null && !cosmeticJs.isEmpty()) {
+    private void injectCosmeticAndVideoPrefs() {
+        if (webView == null) return;
+        if (adBlocker.isEnabled() && cosmeticJs != null && !cosmeticJs.isEmpty()) {
             webView.evaluateJavascript(cosmeticJs, null);
         }
+        applyVideoPrefsJs();
     }
 
-    // ==================== MENUS & ACTIONS ====================
-
-    private void refreshCurrentMode() {
-        if (nativeMode) {
-            loadNativeFeed(currentSourceUrl);
-            toast("正在刷新原生视频流…");
-        } else if (webView != null) {
-            webView.reload();
-            toast("正在刷新网页…");
-        }
-    }
-
-    private void showSourcePicker() {
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("选择视频源 / 榜单")
-                .setItems(SOURCE_LABELS, (d, which) -> {
-                    currentSourceUrl = SOURCE_URLS[which];
-                    appPrefs.edit().putString(KEY_SOURCE_URL, currentSourceUrl).apply();
-                    if (nativeMode) {
-                        loadNativeFeed(currentSourceUrl);
-                    } else if (webView != null) {
-                        webView.loadUrl(currentSourceUrl);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+    private void applyVideoPrefsJs() {
+        if (webView == null) return;
+        String js = String.format(Locale.ROOT,
+                "(function(){"
+                        + "window.__txMute=%s; window.__txSpeed=%.2f;"
+                        + "function applyAll(){"
+                        + "  var vs=document.querySelectorAll('video');"
+                        + "  for(var i=0;i<vs.length;i++){"
+                        + "    try{"
+                        + "      if(window.__txMute){ vs[i].muted=true; }"
+                        + "      if(Math.abs(vs[i].playbackRate-window.__txSpeed)>0.05){ vs[i].playbackRate=window.__txSpeed; }"
+                        + "    }catch(e){}"
+                        + "  }"
+                        + "}"
+                        + "applyAll();"
+                        + "if(!window.__txVideoPrefTimer){ window.__txVideoPrefTimer=setInterval(applyAll,1200); }"
+                        + "})();",
+                globalMute ? "true" : "false",
+                playbackSpeed
+        );
+        webView.evaluateJavascript(js, null);
     }
 
     private void showControlMenu() {
@@ -765,10 +571,14 @@ public class MainActivity extends Activity {
         String strictStatus = adBlocker.isStrictMode()
                 ? "严格去广告：已开启（已拦 " + adBlocker.getBlockedCount() + " 次）"
                 : "严格去广告：已关闭";
+        String muteItem = globalMute ? "取消全局静音" : "开启全局静音";
+        String speedItem = String.format(Locale.ROOT, "播放倍速（当前 %.2f×）", playbackSpeed);
         String[] items = new String[]{
-                "刷新页面",
-                "回到 Reels 首页",
                 "切换页面 / 榜单",
+                "刷新当前页面",
+                "回到 Reels 首页",
+                muteItem,
+                speedItem,
                 strictStatus,
                 "查看请求域名（一键屏蔽/放行）",
                 "自定义屏蔽域名",
@@ -784,50 +594,83 @@ public class MainActivity extends Activity {
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
                         case 0:
-                            refreshCurrentMode();
-                            break;
-                        case 1:
-                            currentSourceUrl = SOURCE_URLS[0];
-                            appPrefs.edit().putString(KEY_SOURCE_URL, currentSourceUrl).apply();
-                            if (webView != null) webView.loadUrl(currentSourceUrl);
-                            break;
-                        case 2:
                             showSourcePicker();
                             break;
+                        case 1:
+                            webView.reload();
+                            break;
+                        case 2:
+                            currentSourceUrl = SOURCE_URLS[0];
+                            appPrefs.edit().putString(KEY_SOURCE_URL, currentSourceUrl).apply();
+                            webView.loadUrl(currentSourceUrl);
+                            break;
                         case 3:
+                            globalMute = !globalMute;
+                            appPrefs.edit().putBoolean(KEY_GLOBAL_MUTE, globalMute).apply();
+                            applyVideoPrefsJs();
+                            toast(globalMute ? "已开启全局静音" : "已关闭全局静音（可在页面手动开声）");
+                            break;
+                        case 4:
+                            showSpeedPicker();
+                            break;
+                        case 5:
                             boolean nextStrict = !adBlocker.isStrictMode();
                             adBlocker.setStrictMode(nextStrict);
                             toast(nextStrict ? "已开启严格去广告，正在刷新" : "已关闭严格去广告，正在刷新");
-                            refreshCurrentMode();
-                            break;
-                        case 4:
-                            showDomainInspectorDialog();
-                            break;
-                        case 5:
-                            showCustomHostsDialog();
+                            webView.reload();
                             break;
                         case 6:
-                            appUpdater.checkForUpdates(false);
+                            showDomainInspectorDialog();
                             break;
                         case 7:
-                            appUpdater.showSettingsDialog();
+                            showCustomHostsDialog();
                             break;
                         case 8:
-                            String urlToCopy = webView != null ? webView.getUrl() : currentSourceUrl;
-                            copyToClipboard(urlToCopy);
-                            toast("已复制链接");
+                            appUpdater.checkForUpdates(false);
                             break;
                         case 9:
-                            if (webView != null) webView.clearCache(true);
+                            appUpdater.showSettingsDialog();
+                            break;
+                        case 10:
+                            copyToClipboard(webView.getUrl() != null ? webView.getUrl() : currentSourceUrl);
+                            toast("已复制链接");
+                            break;
+                        case 11:
+                            webView.clearCache(true);
                             adBlocker.resetBlockedCount();
                             toast("已清理缓存并重置拦截计数");
                             break;
-                        case 10:
-                            openExternal(webView != null ? webView.getUrl() : currentSourceUrl);
+                        case 12:
+                            openExternal(webView.getUrl() != null ? webView.getUrl() : currentSourceUrl);
                             break;
                     }
                 })
                 .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showSourcePicker() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("选择原站页面 / 榜单")
+                .setItems(SOURCE_LABELS, (d, which) -> {
+                    currentSourceUrl = SOURCE_URLS[which];
+                    appPrefs.edit().putString(KEY_SOURCE_URL, currentSourceUrl).apply();
+                    webView.loadUrl(currentSourceUrl);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showSpeedPicker() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("选择视频播放倍速")
+                .setItems(SPEED_LABELS, (d, which) -> {
+                    playbackSpeed = SPEED_STEPS[which];
+                    appPrefs.edit().putFloat(KEY_PLAYBACK_SPEED, playbackSpeed).apply();
+                    applyVideoPrefsJs();
+                    toast("播放倍速已设为 " + SPEED_LABELS[which]);
+                })
+                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -847,7 +690,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("保存并刷新", (d, w) -> {
                     adBlocker.setCustomHostsText(input.getText().toString());
                     toast("规则已保存");
-                    refreshCurrentMode();
+                    webView.reload();
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -880,7 +723,7 @@ public class MainActivity extends Activity {
                         adBlocker.addBlockedHost(host);
                         toast("已屏蔽 " + host + "，正在刷新");
                     }
-                    refreshCurrentMode();
+                    webView.reload();
                 })
                 .setNeutralButton("复制全部", (d, w) -> {
                     copyToClipboard(copyText.toString().trim());
@@ -911,14 +754,11 @@ public class MainActivity extends Activity {
                 .setTitle("链接操作")
                 .setMessage(url)
                 .setItems(new String[]{"下载文件/视频", "复制链接", "在外部浏览器打开"}, (d, which) -> {
-                    if (which == 0) {
-                        enqueueDownload(url, null, null, null);
-                    } else if (which == 1) {
+                    if (which == 0) enqueueDownload(url, null, null, null);
+                    else if (which == 1) {
                         copyToClipboard(url);
                         toast("已复制链接");
-                    } else {
-                        openExternal(url);
-                    }
+                    } else openExternal(url);
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -969,11 +809,8 @@ public class MainActivity extends Activity {
         try (InputStream is = getAssets().open(name);
              BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
-        } catch (IOException ignored) {
-        }
+            while ((line = br.readLine()) != null) sb.append(line).append('\n');
+        } catch (IOException ignored) {}
         return sb.toString();
     }
 
@@ -1010,12 +847,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (webView != null) webView.saveState(outState);
+    }
+
+    @Override
     public void onBackPressed() {
         if (customVideoView != null && webChromeClient != null) {
             webChromeClient.onHideCustomView();
             return;
         }
-        if (!nativeMode && webView != null && webView.canGoBack()) {
+        if (webView != null && webView.canGoBack()) {
             webView.goBack();
             return;
         }
@@ -1031,22 +874,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (reelsPlayer != null) reelsPlayer.pause();
         if (webView != null) webView.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (nativeMode && reelsPlayer != null) reelsPlayer.resume();
-        if (!nativeMode && webView != null) webView.onResume();
+        if (webView != null) webView.onResume();
         if (appUpdater != null) appUpdater.onHostResume();
     }
 
     @Override
     protected void onDestroy() {
-        feedExtractor.stop();
-        if (reelsPlayer != null) reelsPlayer.release();
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();
