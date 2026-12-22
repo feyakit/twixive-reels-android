@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
 
     private AdBlocker adBlocker;
+    private AppUpdater appUpdater;
     private String cosmeticJs = "";
     private long lastBackPressMs = 0L;
 
@@ -76,6 +77,7 @@ public class MainActivity extends Activity {
         window.setNavigationBarColor(Color.BLACK);
 
         adBlocker = new AdBlocker(this);
+        appUpdater = new AppUpdater(this);
         cosmeticJs = loadAssetText("cosmetic.js");
 
         rootLayout = new FrameLayout(this);
@@ -122,6 +124,7 @@ public class MainActivity extends Activity {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(HOME_URL);
+            appUpdater.checkOnStartupIfEnabled();
         }
     }
 
@@ -307,18 +310,21 @@ public class MainActivity extends Activity {
         String adStatus = adBlocker.isEnabled()
                 ? "关闭去广告（已拦截 " + adBlocker.getBlockedCount() + " 次）"
                 : "开启去广告";
+        String currentVer = appUpdater.getCurrentVersionName();
         String[] items = new String[]{
                 "刷新页面",
                 "回到 Reels 首页",
                 adStatus,
                 "自定义屏蔽域名",
+                "检查更新（当前 v" + currentVer + "）",
+                "在线更新设置",
                 "复制当前链接",
                 "清理缓存",
                 "在外部浏览器打开"
         };
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("TwiXive Reels")
+                .setTitle("TwiXive Reels v" + currentVer)
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
                         case 0:
@@ -337,15 +343,21 @@ public class MainActivity extends Activity {
                             showCustomHostsDialog();
                             break;
                         case 4:
+                            appUpdater.checkForUpdates(false);
+                            break;
+                        case 5:
+                            appUpdater.showSettingsDialog();
+                            break;
+                        case 6:
                             copyToClipboard(webView.getUrl());
                             toast("已复制链接");
                             break;
-                        case 5:
+                        case 7:
                             webView.clearCache(true);
                             adBlocker.resetBlockedCount();
                             toast("已清理缓存并重置拦截计数");
                             break;
-                        case 6:
+                        case 8:
                             openExternal(webView.getUrl());
                             break;
                     }

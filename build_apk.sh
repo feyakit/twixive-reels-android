@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds a signed debug APK using Android SDK tools directly (no Maven/Gradle downloads required).
+# Builds a signed APK using Android SDK tools directly (no Maven/Gradle downloads required).
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
 BUILD_TOOLS_VER="${BUILD_TOOLS_VER:-35.0.0}"
 PLATFORM_VER="${PLATFORM_VER:-android-35}"
+
+VERSION_NAME="${VERSION_NAME:-1.0.0}"
+VERSION_CODE="${VERSION_CODE:-1}"
 
 BT="${SDK_DIR}/build-tools/${BUILD_TOOLS_VER}"
 ANDROID_JAR="${SDK_DIR}/platforms/${PLATFORM_VER}/android.jar"
@@ -26,7 +29,7 @@ mkdir -p "${OUT}/compiled_res" "${OUT}/gen" "${OUT}/classes" "${OUT}/dex" "${OUT
 echo "[1/6] Compiling resources with aapt2..."
 "${BT}/aapt2" compile --dir "${PROJECT_DIR}/app/src/main/res" -o "${OUT}/compiled_res.zip"
 
-echo "[2/6] Linking resources and generating R.java..."
+echo "[2/6] Linking resources and generating R.java (v${VERSION_NAME}, code ${VERSION_CODE})..."
 "${BT}/aapt2" link \
   -I "${ANDROID_JAR}" \
   --manifest "${PROJECT_DIR}/app/src/main/AndroidManifest.xml" \
@@ -34,8 +37,8 @@ echo "[2/6] Linking resources and generating R.java..."
   --java "${OUT}/gen" \
   --min-sdk-version 24 \
   --target-sdk-version 35 \
-  --version-code 1 \
-  --version-name "1.0.0" \
+  --version-code "${VERSION_CODE}" \
+  --version-name "${VERSION_NAME}" \
   -o "${OUT}/apk/unsigned.apk" \
   "${OUT}/compiled_res.zip"
 
@@ -59,23 +62,44 @@ echo "[5/6] Adding classes.dex and aligning APK..."
 zip -j -u "${OUT}/apk/unsigned.apk" "${OUT}/dex/classes.dex"
 "${BT}/zipalign" -f -p 4 "${OUT}/apk/unsigned.apk" "${OUT}/apk/aligned.apk"
 
-echo "[6/6] Signing debug APK..."
-KEYSTORE="${OUT}/debug.keystore"
-keytool -genkeypair -v \
-  -keystore "${KEYSTORE}" \
-  -storepass android \
-  -keypass android \
-  -alias androiddebugkey \
-  -keyalg RSA \
-  -keysize 2048 \
-  -validity 10000 \
-  -dname "CN=Android Debug,O=Personal,C=US" >/dev/null 2>&1
+echo "[6/6] Signing APK..."
+if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+  echo "Using persistent keystore from ANDROID_KEYSTORE_BASE64 secret."
+  KEYSTORE="${OUT}/release.keystore"
+  echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE}"
+  KS_PASS="${ANDROID_KEYSTORE_PASS:?ANDROID_KEYSTORE_PASS is required when using ANDROID_KEYSTORE_BASE64}"
+  KEY_PASS="${ANDROID_KEY_PASS:-${KS_PASS}}"
+  KEY_ALIAS="${ANDROID_KEY_ALIAS:-release}"
+elif [[ -n "${KEYSTORE_PATH:-}" && -f "${KEYSTORE_PATH}" ]]; then
+  echo "Using keystore at ${KEYSTORE_PATH}."
+  KEYSTORE="${KEYSTORE_PATH}"
+  KS_PASS="${ANDROID_KEYSTORE_PASS:-android}"
+  KEY_PASS="${ANDROID_KEY_PASS:-${KS_PASS}}"
+  KEY_ALIAS="${ANDROID_KEY_ALIAS:-androiddebugkey}"
+else
+  echo "WARNING: No persistent keystore configured. Generating temporary debug keystore."
+  echo "         (Configure ANDROID_KEYSTORE_BASE64 in GitHub Secrets for seamless in-app upgrades.)"
+  KEYSTORE="${OUT}/debug.keystore"
+  KS_PASS="android"
+  KEY_PASS="android"
+  KEY_ALIAS="androiddebugkey"
+  keytool -genkeypair -v \
+    -keystore "${KEYSTORE}" \
+    -storepass "${KS_PASS}" \
+    -keypass "${KEY_PASS}" \
+    -alias "${KEY_ALIAS}" \
+    -keyalg RSA \
+    -keysize 2048 \
+    -validity 10000 \
+    -dname "CN=Android Debug,O=Personal,C=US" >/dev/null 2>&1
+fi
 
-APK_OUT="${OUT}/TwiXiveReels-debug.apk"
+APK_OUT="${OUT}/TwiXiveReels-v${VERSION_NAME}.apk"
 "${BT}/apksigner" sign \
   --ks "${KEYSTORE}" \
-  --ks-pass pass:android \
-  --key-pass pass:android \
+  --ks-key-alias "${KEY_ALIAS}" \
+  --ks-pass "pass:${KS_PASS}" \
+  --key-pass "pass:${KEY_PASS}" \
   --out "${APK_OUT}" \
   "${OUT}/apk/aligned.apk"
 
