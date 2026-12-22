@@ -2,16 +2,38 @@
   if (window.__twixiveAdblockInjected) return;
   window.__twixiveAdblockInjected = true;
 
-  // 1. Neutralize popup / popunder attempts
+  // 1. Neutralize popup / popunder attempts while letting safe user links navigate
+  function isSafePopupUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+      const h = new URL(url, location.href).hostname.toLowerCase();
+      return h === 'twixive.net' || h.endsWith('.twixive.net')
+        || h === 'x.com' || h.endsWith('.x.com')
+        || h === 'twitter.com' || h.endsWith('.twitter.com')
+        || h === 't.co';
+    } catch (e) {
+      return false;
+    }
+  }
   try {
-    const noop = function () { return null; };
+    const safeOpen = function (url) {
+      if (isSafePopupUrl(url) && !isAdUrl(url)) {
+        location.href = url;
+      }
+      return null;
+    };
     Object.defineProperty(window, 'open', {
-      value: noop,
+      value: safeOpen,
       writable: false,
       configurable: false
     });
   } catch (e) {
-    window.open = function () { return null; };
+    window.open = function (url) {
+      if (isSafePopupUrl(url) && !isAdUrl(url)) {
+        location.href = url;
+      }
+      return null;
+    };
   }
 
   // 2. Allowed hostnames for external link inspection inside DOM

@@ -525,13 +525,7 @@ public class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             if (request == null || request.getUrl() == null) return true;
-            Uri uri = request.getUrl();
-            if (!"https".equalsIgnoreCase(uri.getScheme())) return true;
-            if (adBlocker.shouldBlock(uri)) return true;
-            if (adBlocker.isAllowedNavigationHost(uri.getHost())) return false;
-            if (!request.hasGesture()) return true;
-            showExternalLinkPrompt(uri);
-            return true;
+            return handleNavigationUri(request.getUrl(), request.hasGesture());
         }
 
         @Override
@@ -572,10 +566,116 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isSocialHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        return h.equals("x.com") || h.endsWith(".x.com")
+                || h.equals("twitter.com") || h.endsWith(".twitter.com")
+                || h.equals("t.co");
+    }
+
+    private boolean isFirstPartyHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        return h.equals("twixive.net") || h.endsWith(".twixive.net");
+    }
+
+    private boolean handleNavigationUri(Uri uri, boolean hasGesture) {
+        if (uri == null) return true;
+        String scheme = uri.getScheme();
+        if ("intent".equalsIgnoreCase(scheme)) {
+            if (!hasGesture) return true;
+            try {
+                Intent intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                String pkg = intent.getPackage();
+                String fallback = intent.getStringExtra("browser_fallback_url");
+                if ("com.twitter.android".equals(pkg) && fallback != null && fallback.startsWith("https://")) {
+                    openExternal(fallback);
+                    return true;
+                }
+                if (fallback != null && fallback.startsWith("https://")) {
+                    return handleNavigationUri(Uri.parse(fallback), true);
+                }
+            } catch (Exception ignored) {
+            }
+            return true;
+        }
+        if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+            return true;
+        }
+        if (adBlocker.shouldBlock(uri)) {
+            return true;
+        }
+        String host = uri.getHost();
+        if (isFirstPartyHost(host)) {
+            // Internal navigation: load right inside the main WebView
+            if (webView != null && uri.toString().startsWith("https://")) {
+                return false;
+            }
+            return true;
+        }
+        if (isSocialHost(host)) {
+            // User tapped an X/Twitter link — open in X app / system browser
+            if (!hasGesture) return true;
+            toast("正在打开 " + host + "…");
+            openExternal(uri.toString());
+            return true;
+        }
+        // Any other third-party domain
+        if (!hasGesture) {
+            return true;
+        }
+        showExternalLinkPrompt(uri);
+        return true;
+    }
+
     private class ReelsWebChromeClient extends WebChromeClient {
         @Override
         public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-            return false;
+            // Always block background / non-user-gesture popups and popunders
+            if (!isUserGesture || resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+                return false;
+            }
+            // Route legitimate user-clicked target="_blank" links safely through handleNavigationUri
+            final WebView tempWebView = new WebView(MainActivity.this);
+            tempWebView.setWebViewClient(new WebViewClient() {
+                private boolean handled = false;
+
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                    if (handled || req == null || req.getUrl() == null) return true;
+                    handled = true;
+                    Uri target = req.getUrl();
+                    if (isFirstPartyHost(target.getHost()) && !adBlocker.shouldBlock(target)) {
+                        if (webView != null) webView.loadUrl(target.toString());
+                    } else {
+                        handleNavigationUri(target, true);
+                    }
+                    v.post(v::destroy);
+                    return true;
+                }
+
+                @Override
+                public void onPageStarted(WebView v, String url, Bitmap favicon) {
+                    if (handled || url == null) {
+                        v.post(v::destroy);
+                        return;
+                    }
+                    handled = true;
+                    Uri target = Uri.parse(url);
+                    if (isFirstPartyHost(target.getHost()) && !adBlocker.shouldBlock(target)) {
+                        if (webView != null) webView.loadUrl(target.toString());
+                    } else {
+                        handleNavigationUri(target, true);
+                    }
+                    v.stopLoading();
+                    v.post(v::destroy);
+                }
+            });
+            WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+            transport.setWebView(tempWebView);
+            resultMsg.sendToTarget();
+            return true;
         }
 
         @Override
