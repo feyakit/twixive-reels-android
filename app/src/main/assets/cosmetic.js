@@ -37,6 +37,8 @@
   }
 
   const AD_KEYWORDS = [
+    'partner-content', 'dsp-track', 'ssp-track', 'dsp-image', 'ad-delivery',
+    'im-uid', 'infomark.png', 'bnc_ad_', 'toptoon.jp', 'cloudflareinsights',
     'doubleclick', 'googlesyndication', 'exoclick', 'exosrv', 'realsrv',
     'magsrv', 'pemsrv', 'orbsrv', 'wpnsrv', 'exdynsrv', 'juicyads',
     'trafficjunky', 'trafficstars', 'trafficfactory', 'tsyndicate',
@@ -74,10 +76,26 @@
     return origAppend.call(this, node);
   };
 
-  // 4. Aggressive cosmetic CSS for banners, slots, iframes, and affiliate widgets
+  // 4. Aggressive cosmetic CSS for banners, slots, iframes, and verified twixive.net Bance ads
   const CSS_RULES = `
     ins.adsbygoogle,
+    [id^="bnc_ad_"],
+    iframe[id^="bnc_ad_"],
+    iframe[title="Sponsored content"],
+    iframe[title*="Sponsored" i],
     iframe:not([src*="twixive.net"]):not([src*="twitter.com"]):not([src*="x.com"]),
+    img[src*="partner-content"],
+    img[src*="dsp-track"],
+    img[src*="ssp-track"],
+    img[src*="dsp-image"],
+    img[src*="infomark.png"],
+    a[href*="tr.dsp.bance.jp"],
+    a[href*="service.bance.jp"],
+    a[href*="toptoon.jp"],
+    div[style*="z-index:99998"],
+    div[style*="z-index: 99998"],
+    div[style*="z-index:99999"],
+    div[style*="z-index: 99999"],
     [id^="div-gpt-ad"],
     [id^="google_ads_iframe"],
     [id*="ad-container"], [id*="ad_container"],

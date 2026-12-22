@@ -44,10 +44,28 @@ public class AdBlocker {
         INFRA_ALLOWLIST.add("fonts.googleapis.com");
         INFRA_ALLOWLIST.add("fonts.gstatic.com");
         INFRA_ALLOWLIST.add("cdnjs.cloudflare.com");
-        INFRA_ALLOWLIST.add("static.cloudflareinsights.com");
         INFRA_ALLOWLIST.add("cdn.jsdelivr.net");
         INFRA_ALLOWLIST.add("unpkg.com");
     }
+
+    // Checked BEFORE CORE_ALLOWLIST because twixive.net proxies Bance DSP/SSP ads
+    // through its own subdomains (api/data/assets.twixive.net).
+    private static final String[] FIRST_PARTY_AD_PATTERNS = new String[]{
+            "/api/partner-content/",
+            "/partner-content/",
+            "/proxy/dsp-image/",
+            "/proxy/dsp-track/",
+            "/proxy/ssp-track/",
+            "/dsp-track/",
+            "/ssp-track/",
+            "/runtime/ad-delivery",
+            "/ad-delivery-",
+            "/insight/im-uid",
+            "/insight/infomark",
+            "/pc-runtime/",
+            "bnc_ad_",
+            "mdomain=twixive.net"
+    };
 
     private static final String[] BLOCKED_URL_PATTERNS = new String[]{
             "/pagead/",
@@ -102,6 +120,9 @@ public class AdBlocker {
             "adlantis.jp",
             "dmm.com/ad",
             "widget-api.dmm.com",
+            "bance.jp",
+            "toptoon.jp",
+            "cloudflareinsights.com",
             "stripchat",
             "chaturbate",
             "bongacams",
@@ -271,6 +292,17 @@ public class AdBlocker {
             return false;
         }
         String lowerHost = host.toLowerCase(Locale.ROOT);
+        String fullUrl = uri.toString().toLowerCase(Locale.ROOT);
+
+        // CRITICAL: Block first-party proxied ad endpoints (api/data/assets.twixive.net)
+        // BEFORE allowing core domains.
+        for (String pattern : FIRST_PARTY_AD_PATTERNS) {
+            if (fullUrl.contains(pattern)) {
+                blockedCount.incrementAndGet();
+                recordDecision(lowerHost, true);
+                return true;
+            }
+        }
 
         // Always allow core site & X/Twitter media hosts
         if (matchesDomainSet(lowerHost, CORE_ALLOWLIST)) {
@@ -291,7 +323,6 @@ public class AdBlocker {
         }
 
         // URL pattern match
-        String fullUrl = uri.toString().toLowerCase(Locale.ROOT);
         for (String pattern : BLOCKED_URL_PATTERNS) {
             if (fullUrl.contains(pattern)) {
                 blockedCount.incrementAndGet();

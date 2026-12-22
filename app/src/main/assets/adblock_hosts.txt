@@ -148,3 +148,8 @@ dmm-extension.com
 ad.dmm.com
 widget-api.dmm.com
 ad.dmm.co.jp
+tr.dsp.bance.jp
+service.bance.jp
+rtk.toptoon.jp
+toptoon.jp
+static.cloudflareinsights.com
