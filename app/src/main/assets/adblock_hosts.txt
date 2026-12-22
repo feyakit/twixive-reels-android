@@ -31,17 +31,25 @@ smartadserver.com
 indexww.com
 sharethrough.com
 teads.tv
+adform.net
+optad360.com
 
 # Popup / Popunder / Redirect / Adult ad networks
 exoclick.com
 exosrv.com
 syndication.exoclick.com
 realsrv.com
+syndication.realsrv.com
 magsrv.com
+pemsrv.com
+orbsrv.com
+wpnsrv.com
+exdynsrv.com
 juicyads.com
 trafficjunky.com
 trafficjunky.net
 trafficstars.com
+trafficfactory.biz
 tsyndicate.com
 adsterra.com
 highperformanceformat.com
@@ -82,8 +90,16 @@ acint.net
 bidgear.com
 clickaine.com
 zeroredirect1.com
+stripchat.com
+chaturbate.com
+bongacams.com
+livejasmin.com
+camsoda.com
+cam4.com
+myavlive.com
+xlovecam.com
 
-# Japanese ad networks commonly seen on X/Twitter ranking sites
+# Japanese ad & affiliate networks commonly seen on X/Twitter ranking sites
 shinobi.jp
 admax.shinobi.jp
 adm.shinobi.jp
@@ -123,6 +139,12 @@ rentracks.jp
 link-a.net
 felmat.net
 af-mark.jp
+afi-b.com
+app-adforce.jp
+adlantis.jp
+gmossp-sp.jp
+hb.afl.rakuten.co.jp
 dmm-extension.com
 ad.dmm.com
 widget-api.dmm.com
+ad.dmm.co.jp

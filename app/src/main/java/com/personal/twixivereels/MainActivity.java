@@ -310,11 +310,16 @@ public class MainActivity extends Activity {
         String adStatus = adBlocker.isEnabled()
                 ? "关闭去广告（已拦截 " + adBlocker.getBlockedCount() + " 次）"
                 : "开启去广告";
+        String strictStatus = adBlocker.isStrictMode()
+                ? "严格模式：已开启（屏蔽未知第三方域名）"
+                : "严格模式：已关闭";
         String currentVer = appUpdater.getCurrentVersionName();
         String[] items = new String[]{
                 "刷新页面",
                 "回到 Reels 首页",
                 adStatus,
+                strictStatus,
+                "查看请求域名（一键屏蔽/放行）",
                 "自定义屏蔽域名",
                 "检查更新（当前 v" + currentVer + "）",
                 "在线更新设置",
@@ -340,24 +345,33 @@ public class MainActivity extends Activity {
                             webView.reload();
                             break;
                         case 3:
-                            showCustomHostsDialog();
+                            boolean nextStrict = !adBlocker.isStrictMode();
+                            adBlocker.setStrictMode(nextStrict);
+                            toast(nextStrict ? "已开启严格模式，正在刷新" : "已关闭严格模式，正在刷新");
+                            webView.reload();
                             break;
                         case 4:
-                            appUpdater.checkForUpdates(false);
+                            showDomainInspectorDialog();
                             break;
                         case 5:
-                            appUpdater.showSettingsDialog();
+                            showCustomHostsDialog();
                             break;
                         case 6:
+                            appUpdater.checkForUpdates(false);
+                            break;
+                        case 7:
+                            appUpdater.showSettingsDialog();
+                            break;
+                        case 8:
                             copyToClipboard(webView.getUrl());
                             toast("已复制链接");
                             break;
-                        case 7:
+                        case 9:
                             webView.clearCache(true);
                             adBlocker.resetBlockedCount();
                             toast("已清理缓存并重置拦截计数");
                             break;
-                        case 8:
+                        case 10:
                             openExternal(webView.getUrl());
                             break;
                     }
@@ -388,6 +402,43 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void showDomainInspectorDialog() {
+        final java.util.List<java.util.Map.Entry<String, Boolean>> entries = adBlocker.getRecentHostEntries();
+        if (entries.isEmpty()) {
+            toast("暂未记录到第三方域名请求");
+            return;
+        }
+        final String[] labels = new String[entries.size()];
+        final StringBuilder copyText = new StringBuilder();
+        for (int i = 0; i < entries.size(); i++) {
+            java.util.Map.Entry<String, Boolean> entry = entries.get(i);
+            String prefix = entry.getValue() ? "[已拦截] " : "[已放行] ";
+            labels[i] = prefix + entry.getKey();
+            copyText.append(labels[i]).append('\n');
+        }
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("第三方域名（点击切换屏蔽/放行）")
+                .setItems(labels, (d, which) -> {
+                    java.util.Map.Entry<String, Boolean> selected = entries.get(which);
+                    String host = selected.getKey();
+                    if (selected.getValue()) {
+                        adBlocker.addAllowedHost(host);
+                        toast("已放行 " + host + "，正在刷新");
+                    } else {
+                        adBlocker.addBlockedHost(host);
+                        toast("已屏蔽 " + host + "，正在刷新");
+                    }
+                    webView.reload();
+                })
+                .setNeutralButton("复制全部", (d, w) -> {
+                    copyToClipboard(copyText.toString().trim());
+                    toast("已复制域名列表");
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
     private void showExternalLinkPrompt(Uri uri) {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("已拦截外部跳转")
@@ -396,9 +447,7 @@ public class MainActivity extends Activity {
                 .setNeutralButton("加入屏蔽", (d, w) -> {
                     String host = uri.getHost();
                     if (host != null && !host.isEmpty()) {
-                        String existing = adBlocker.getCustomHostsText();
-                        String updated = existing.isEmpty() ? host : existing + "\n" + host;
-                        adBlocker.setCustomHostsText(updated);
+                        adBlocker.addBlockedHost(host);
                         toast("已屏蔽 " + host);
                     }
                 })

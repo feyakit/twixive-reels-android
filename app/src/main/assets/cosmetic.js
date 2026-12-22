@@ -2,7 +2,7 @@
   if (window.__twixiveAdblockInjected) return;
   window.__twixiveAdblockInjected = true;
 
-  // 1. Block popup / popunder attempts via window.open
+  // 1. Neutralize popup / popunder attempts
   try {
     const noop = function () { return null; };
     Object.defineProperty(window, 'open', {
@@ -14,68 +14,108 @@
     window.open = function () { return null; };
   }
 
-  // 2. Inject cosmetic CSS rules to hide common ad slots without breaking reels videos
+  // 2. Allowed hostnames for external link inspection inside DOM
+  const SAFE_DOMAINS = [
+    'twixive.net', 'twimg.com', 'x.com', 'twitter.com', 't.co'
+  ];
+
+  function getHost(url) {
+    try {
+      return new URL(url, location.href).hostname.toLowerCase();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isSafeHost(host) {
+    if (!host) return true;
+    for (let i = 0; i < SAFE_DOMAINS.length; i++) {
+      const d = SAFE_DOMAINS[i];
+      if (host === d || host.endsWith('.' + d)) return true;
+    }
+    return false;
+  }
+
+  const AD_KEYWORDS = [
+    'doubleclick', 'googlesyndication', 'exoclick', 'exosrv', 'realsrv',
+    'magsrv', 'pemsrv', 'orbsrv', 'wpnsrv', 'exdynsrv', 'juicyads',
+    'trafficjunky', 'trafficstars', 'trafficfactory', 'tsyndicate',
+    'adsterra', 'highperformanceformat', 'profitablegatecpm', 'monetag',
+    'propellerads', 'popads', 'popcash', 'clickadu', 'hilltopads',
+    'shinobi.jp', 'i-mobile.co.jp', 'ad-stir.com', 'genieesspv.jp',
+    'gmossp-sp.jp', 'fam-ad.com', 'a8.net', 'accesstrade.net',
+    'valuecommerce.com', 'afi-b.com', 'app-adforce.jp', 'adlantis.jp',
+    'nend.net', 'fluct.jp', 'microad.jp', 'zucks.net', 'bance.jp',
+    'stripchat', 'chaturbate', 'bongacams', 'livejasmin', 'camsoda', 'cam4'
+  ];
+
+  function isAdUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const lower = url.toLowerCase();
+    for (let i = 0; i < AD_KEYWORDS.length; i++) {
+      if (lower.indexOf(AD_KEYWORDS[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  // 3. Intercept dynamic creation of ad <script> and <iframe> elements
+  const origAppend = Node.prototype.appendChild;
+  Node.prototype.appendChild = function (node) {
+    if (node && node.tagName) {
+      const tag = node.tagName.toUpperCase();
+      if (tag === 'IFRAME' || tag === 'SCRIPT') {
+        const src = node.src || (node.getAttribute && (node.getAttribute('src') || node.getAttribute('data-src'))) || '';
+        const host = getHost(src);
+        if (src && (isAdUrl(src) || (tag === 'IFRAME' && host && !isSafeHost(host)))) {
+          return node;
+        }
+      }
+    }
+    return origAppend.call(this, node);
+  };
+
+  // 4. Aggressive cosmetic CSS for banners, slots, iframes, and affiliate widgets
   const CSS_RULES = `
     ins.adsbygoogle,
+    iframe:not([src*="twixive.net"]):not([src*="twitter.com"]):not([src*="x.com"]),
     [id^="div-gpt-ad"],
     [id^="google_ads_iframe"],
-    [id*="ad-container"],
-    [id*="ad_container"],
-    [id*="ad-banner"],
-    [id*="ad_banner"],
-    [class*="ad-container"],
-    [class*="ad_container"],
-    [class*="ad-banner"],
-    [class*="ad_banner"],
-    [class*="ad-slot"],
-    [class*="ad_slot"],
-    [class*="ad-wrapper"],
-    [class*="ad_wrapper"],
-    [class*="ad-box"],
-    [class*="ad_box"],
-    [class*="admax"],
-    [class*="shinobi"],
-    [class*="floating-ad"],
-    [class*="sticky-ad"],
-    [class*="popup-ad"],
-    [class*="interstitial"],
-    [data-ad-slot],
-    [data-ad-client],
+    [id*="ad-container"], [id*="ad_container"],
+    [id*="ad-banner"], [id*="ad_banner"],
+    [id*="ad-slot"], [id*="ad_slot"],
+    [id*="ad-wrap"], [id*="ad_wrap"],
+    [id*="ad-box"], [id*="ad_box"],
+    [id*="admax"], [id*="shinobi"],
+    [id*="sponsor"], [id*="promo-banner"],
+    [class*="ad-container"], [class*="ad_container"],
+    [class*="ad-banner"], [class*="ad_banner"],
+    [class*="ad-slot"], [class*="ad_slot"],
+    [class*="ad-wrapper"], [class*="ad_wrapper"],
+    [class*="ad-wrap"], [class*="ad_wrap"],
+    [class*="ad-box"], [class*="ad_box"],
+    [class*="ad-card"], [class*="ad_card"],
+    [class*="ad-item"], [class*="ad_item"],
+    [class*="ad-unit"], [class*="ad_unit"],
+    [class*="ad-frame"], [class*="ad_frame"],
+    [class*="ad-overlay"], [class*="ad_overlay"],
+    [class*="ad-native"], [class*="ad_native"],
+    [class*="admax"], [class*="shinobi"],
+    [class*="floating-ad"], [class*="sticky-ad"],
+    [class*="popup-ad"], [class*="interstitial"],
+    [class*="sponsored"], [class*="pr-banner"],
+    [class*="pr_banner"], [class*="pr-card"],
+    [class*="pr-item"], [class*="affiliate"],
+    [data-ad], [data-ad-slot], [data-ad-client],
+    [data-ad-unit], [data-sponsor], [data-pr],
     [data-testid*="ad"],
-    iframe[src*="doubleclick"],
-    iframe[src*="googlesyndication"],
-    iframe[src*="exoclick"],
-    iframe[src*="exosrv"],
-    iframe[src*="realsrv"],
-    iframe[src*="magsrv"],
-    iframe[src*="juicyads"],
-    iframe[src*="trafficjunky"],
-    iframe[src*="trafficstars"],
-    iframe[src*="adsterra"],
-    iframe[src*="popads"],
-    iframe[src*="popcash"],
-    iframe[src*="shinobi.jp"],
-    iframe[src*="i-mobile.co.jp"],
-    iframe[src*="ad-stir.com"],
-    iframe[src*="genieesspv.jp"],
-    iframe[src*="fam-ad.com"],
-    iframe[src*="a8.net"],
-    a[href*="exoclick"],
-    a[href*="juicyads"],
-    a[href*="trafficjunky"],
-    a[href*="trafficstars"],
-    a[href*="adsterra"],
-    a[href*="highperformanceformat"],
-    a[href*="profitablegatecpm"],
-    a[href*="clickadu"],
-    a[href*="a8.net"],
-    a[href*="fam-ad.com"],
-    a[href*="accesstrade.net"] {
+    [aria-label*="広告"], [aria-label*="Sponsored"],
+    a[rel~="sponsored"] {
       display: none !important;
       visibility: hidden !important;
       height: 0 !important;
       min-height: 0 !important;
       max-height: 0 !important;
+      width: 0 !important;
       margin: 0 !important;
       padding: 0 !important;
       overflow: hidden !important;
@@ -91,48 +131,98 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
-  const AD_HOST_KEYWORDS = [
-    'doubleclick', 'googlesyndication', 'exoclick', 'exosrv', 'realsrv',
-    'magsrv', 'juicyads', 'trafficjunky', 'trafficstars', 'tsyndicate',
-    'adsterra', 'highperformanceformat', 'profitablegatecpm', 'monetag',
-    'propellerads', 'popads', 'popcash', 'clickadu', 'hilltopads',
-    'shinobi.jp', 'i-mobile.co.jp', 'ad-stir.com', 'genieesspv.jp',
-    'fam-ad.com', 'a8.net', 'accesstrade.net', 'valuecommerce.com',
-    'nend.net', 'fluct.jp', 'microad.jp', 'zucks.net', 'bance.jp'
-  ];
-
-  function isAdUrl(url) {
-    if (!url || typeof url !== 'string') return false;
-    const lower = url.toLowerCase();
-    for (let i = 0; i < AD_HOST_KEYWORDS.length; i++) {
-      if (lower.indexOf(AD_HOST_KEYWORDS[i]) !== -1) return true;
-    }
-    return false;
+  function hideElement(el) {
+    if (!el || el === document.body || el === document.documentElement) return;
+    el.style.setProperty('display', 'none', 'important');
+    el.style.setProperty('visibility', 'hidden', 'important');
+    el.style.setProperty('height', '0', 'important');
+    el.style.setProperty('pointer-events', 'none', 'important');
   }
+
+  function hasVideoInside(el) {
+    return !!(el && el.querySelector && el.querySelector('video'));
+  }
+
+  // Detect small ad badge labels ("PR", "広告", "スポンサー", "AD", "Sponsored") inside cards
+  const PR_BADGE_RE = /^(PR|AD|ADS|広告|スポンサー|Sponsored|Promotion|プロモーション)$/i;
 
   function cleanNode(root) {
     if (!root || !root.querySelectorAll) return;
 
-    // Remove ad scripts & iframes
+    // 1) Remove ALL non-whitelisted iframes
     const iframes = root.querySelectorAll('iframe');
     for (let i = 0; i < iframes.length; i++) {
       const f = iframes[i];
-      if (isAdUrl(f.src) || isAdUrl(f.getAttribute('data-src'))) {
+      const src = f.src || f.getAttribute('data-src') || '';
+      const host = getHost(src);
+      if (!src || isAdUrl(src) || (host && !isSafeHost(host))) {
         f.remove();
       }
     }
 
-    // Remove suspicious transparent full-screen click-hijack overlays
-    const links = root.querySelectorAll('a[target="_blank"]');
+    // 2) Hide anchors pointing to ad networks or non-safe external domains with banner images
+    const links = root.querySelectorAll('a[href]');
     for (let i = 0; i < links.length; i++) {
       const a = links[i];
-      if (isAdUrl(a.href)) {
-        a.style.setProperty('display', 'none', 'important');
-        a.remove();
+      const href = a.href || '';
+      if (!href || href.startsWith('javascript:') || href.startsWith('#')) continue;
+      const host = getHost(href);
+      if (isAdUrl(href)) {
+        hideElement(a);
+        continue;
+      }
+      // If a link opens a new tab to an unknown third-party domain and contains an image (typical banner ad)
+      if (a.target === '_blank' && host && !isSafeHost(host) && a.querySelector('img')) {
+        if (!hasVideoInside(a)) {
+          hideElement(a);
+        }
       }
     }
 
-    // Remove obvious fixed/sticky ad overlay banners inserted outside video containers
+    // 3) Hide feed cards / banners labeled "PR" / "広告" / "Sponsored" (only if not containing normal controls)
+    const badges = root.querySelectorAll('span, div, p, small, label, em');
+    for (let i = 0; i < badges.length; i++) {
+      const b = badges[i];
+      if (b.children.length > 0) continue;
+      const txt = (b.textContent || '').trim();
+      if (!txt || txt.length > 14 || !PR_BADGE_RE.test(txt)) continue;
+      // Walk up a few levels to find the enclosing ad card (stop before hiding large page wrappers)
+      let container = b.parentElement;
+      for (let depth = 0; depth < 4 && container && container !== document.body; depth++) {
+        const cls = (container.className && typeof container.className === 'string') ? container.className.toLowerCase() : '';
+        const hasExtLink = !!container.querySelector('a[target="_blank"]');
+        const isCard = cls.includes('ad') || cls.includes('pr') || cls.includes('sponsor')
+          || container.tagName === 'ARTICLE' || container.tagName === 'SECTION'
+          || (hasExtLink && container.getBoundingClientRect().height < window.innerHeight * 1.15);
+        if (isCard && container.children.length <= 12) {
+          hideElement(container);
+          break;
+        }
+        container = container.parentElement;
+      }
+    }
+
+    // 4) Hide suspicious fixed/sticky overlay ad bars pointing to third-party domains
+    const allEls = root.querySelectorAll('div, aside, section');
+    for (let i = 0; i < allEls.length; i++) {
+      const el = allEls[i];
+      if (el.dataset && el.dataset.__twixiveChecked) continue;
+      const st = window.getComputedStyle(el);
+      if (st.position === 'fixed' || st.position === 'sticky') {
+        if (hasVideoInside(el)) continue;
+        const a = el.querySelector('a[href]');
+        if (a) {
+          const host = getHost(a.href);
+          if (isAdUrl(a.href) || (a.target === '_blank' && host && !isSafeHost(host))) {
+            hideElement(el);
+            continue;
+          }
+        }
+      }
+      if (el.dataset) el.dataset.__twixiveChecked = '1';
+    }
+
+    // 5) Keep videos playing inline smoothly
     const videos = root.querySelectorAll('video');
     for (let i = 0; i < videos.length; i++) {
       const v = videos[i];
@@ -141,15 +231,17 @@
     }
   }
 
-  // Block click hijacks on ad URLs at capture phase
+  // Block click hijacks on ad / unknown external URLs at capture phase
   document.addEventListener('click', function (e) {
     let el = e.target;
     while (el && el !== document) {
-      if (el.tagName === 'A' && isAdUrl(el.href)) {
-        e.preventDefault();
-        e.stopPropagation();
-        el.remove();
-        return false;
+      if (el.tagName === 'A' && el.href) {
+        if (isAdUrl(el.href)) {
+          e.preventDefault();
+          e.stopPropagation();
+          hideElement(el);
+          return false;
+        }
       }
       el = el.parentElement;
     }
@@ -175,4 +267,10 @@
       subtree: true
     });
   }
+
+  // Lightweight periodic sweep for lazy-injected reels ads
+  setInterval(function () {
+    injectStyle();
+    cleanNode(document);
+  }, 1500);
 })();
