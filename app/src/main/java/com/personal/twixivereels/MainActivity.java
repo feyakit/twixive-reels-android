@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         window.setNavigationBarColor(Color.BLACK);
 
         appPrefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        nativeMode = appPrefs.getBoolean(KEY_NATIVE_MODE, true);
+        nativeMode = false;
         currentSourceUrl = appPrefs.getString(KEY_SOURCE_URL, SOURCE_URLS[0]);
 
         adBlocker = new AdBlocker(this);
@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
         rootLayout.setBackgroundColor(Color.BLACK);
 
         menuButton = buildCircleButton("⋮", 38, 19);
-        menuButton.setAlpha(0.70f);
+        menuButton.setAlpha(0.65f);
         menuButton.setOnClickListener(v -> showControlMenu());
         menuButton.setOnLongClickListener(v -> {
             refreshCurrentMode();
@@ -134,11 +134,7 @@ public class MainActivity extends Activity {
         setContentView(rootLayout);
         applySystemUiInsets();
 
-        if (nativeMode) {
-            activateNativeMode();
-        } else {
-            activateWebMode();
-        }
+        activateWebMode();
 
         appUpdater.checkOnStartupIfEnabled();
     }
@@ -553,21 +549,21 @@ public class MainActivity extends Activity {
 
     private void showControlMenu() {
         String currentVer = appUpdater.getCurrentVersionName();
-        String modeItem = nativeMode ? "切换到网页模式（兜底）" : "切回原生流畅模式（推荐）";
         String strictStatus = adBlocker.isStrictMode()
-                ? "严格拦截：已开启（已拦 " + adBlocker.getBlockedCount() + " 次）"
-                : "严格拦截：已关闭";
+                ? "严格去广告：已开启（已拦 " + adBlocker.getBlockedCount() + " 次）"
+                : "严格去广告：已关闭";
         String[] items = new String[]{
-                modeItem,
-                "切换视频源 / 榜单",
-                "刷新",
+                "刷新页面",
+                "回到 Reels 首页",
+                "切换页面 / 榜单",
                 strictStatus,
                 "查看请求域名（一键屏蔽/放行）",
                 "自定义屏蔽域名",
                 "检查更新（当前 v" + currentVer + "）",
                 "在线更新设置",
                 "复制当前链接",
-                "清理缓存"
+                "清理缓存",
+                "在外部浏览器打开"
         };
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -575,19 +571,20 @@ public class MainActivity extends Activity {
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
                         case 0:
-                            if (nativeMode) activateWebMode();
-                            else activateNativeMode();
+                            refreshCurrentMode();
                             break;
                         case 1:
-                            showSourcePicker();
+                            currentSourceUrl = SOURCE_URLS[0];
+                            appPrefs.edit().putString(KEY_SOURCE_URL, currentSourceUrl).apply();
+                            if (webView != null) webView.loadUrl(currentSourceUrl);
                             break;
                         case 2:
-                            refreshCurrentMode();
+                            showSourcePicker();
                             break;
                         case 3:
                             boolean nextStrict = !adBlocker.isStrictMode();
                             adBlocker.setStrictMode(nextStrict);
-                            toast(nextStrict ? "已开启严格拦截" : "已关闭严格拦截");
+                            toast(nextStrict ? "已开启严格去广告，正在刷新" : "已关闭严格去广告，正在刷新");
                             refreshCurrentMode();
                             break;
                         case 4:
@@ -603,12 +600,7 @@ public class MainActivity extends Activity {
                             appUpdater.showSettingsDialog();
                             break;
                         case 8:
-                            String urlToCopy = null;
-                            if (nativeMode && reelsPlayer != null && reelsPlayer.getCurrentItem() != null) {
-                                urlToCopy = reelsPlayer.getCurrentItem().videoUrl;
-                            } else if (webView != null) {
-                                urlToCopy = webView.getUrl();
-                            }
+                            String urlToCopy = webView != null ? webView.getUrl() : currentSourceUrl;
                             copyToClipboard(urlToCopy);
                             toast("已复制链接");
                             break;
@@ -616,6 +608,9 @@ public class MainActivity extends Activity {
                             if (webView != null) webView.clearCache(true);
                             adBlocker.resetBlockedCount();
                             toast("已清理缓存并重置拦截计数");
+                            break;
+                        case 10:
+                            openExternal(webView != null ? webView.getUrl() : currentSourceUrl);
                             break;
                     }
                 })

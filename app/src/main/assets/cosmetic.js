@@ -167,7 +167,29 @@
   function cleanNode(root) {
     if (!root || !root.querySelectorAll) return;
 
-    // 1) Remove ALL non-whitelisted iframes
+    // 1) Remove ALL non-whitelisted iframes, bnc_ad_ mounts, and collapse their empty wrappers
+    const bncNodes = root.querySelectorAll('[id^="bnc_ad_"], iframe[title*="Sponsored" i]');
+    for (let i = 0; i < bncNodes.length; i++) {
+      const node = bncNodes[i];
+      if (!hasVideoInside(node)) {
+        hideElement(node);
+        let p = node.parentElement;
+        for (let d = 0; d < 3 && p && p !== document.body; d++) {
+          if (hasVideoInside(p)) break;
+          const stAttr = (p.getAttribute('style') || '').toLowerCase();
+          const cls = (typeof p.className === 'string' ? p.className : '').toLowerCase();
+          if (stAttr.includes('height: 90px') || stAttr.includes('height:90px')
+              || stAttr.includes('z-index:99998') || stAttr.includes('z-index: 99998')
+              || stAttr.includes('z-index:99999') || stAttr.includes('z-index: 99999')
+              || (cls.includes('justify-center') && cls.includes('overflow-hidden') && p.children.length === 1)) {
+            hideElement(p);
+          }
+          p = p.parentElement;
+        }
+        node.remove();
+      }
+    }
+
     const iframes = root.querySelectorAll('iframe');
     for (let i = 0; i < iframes.length; i++) {
       const f = iframes[i];
