@@ -162,11 +162,35 @@
       pointer-events: none !important;
     }
 
-    /* GPU-composited smoothing for Reels videos & instant tap feedback */
+    /* GPU-composited smoothing for Reels vertical swipe animations & instant tap feedback */
     video {
       transform: translate3d(0, 0, 0);
       backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
       will-change: transform, opacity;
+      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    video.__tx-loading {
+      opacity: 0.35;
+    }
+    video.__tx-ready {
+      opacity: 1;
+    }
+    [class*="snap-y"], [style*="scroll-snap-type"] {
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+      scroll-snap-type: y mandatory;
+    }
+    [class*="snap-start"], [class*="snap-center"], [style*="scroll-snap-align"] {
+      scroll-snap-stop: always;
+      transform: translate3d(0, 0, 0);
+      backface-visibility: hidden;
+      contain: layout style paint;
+    }
+    *::-webkit-scrollbar {
+      display: none !important;
+      width: 0 !important;
+      height: 0 !important;
     }
     button, a {
       touch-action: manipulation;
@@ -174,6 +198,7 @@
     }
     html, body {
       overscroll-behavior-y: contain;
+      touch-action: pan-y;
     }
   `;
 
@@ -294,12 +319,30 @@
       }
     }
 
-    // 5) Keep videos playing inline smoothly
-    const videos = root.querySelectorAll('video:not([playsinline])');
+    // 5) Keep videos playing inline smoothly with soft fade-in on frame ready
+    const videos = root.querySelectorAll('video');
     for (let i = 0; i < videos.length; i++) {
       const v = videos[i];
-      v.setAttribute('playsinline', '');
-      v.setAttribute('webkit-playsinline', '');
+      if (!v.hasAttribute('playsinline')) {
+        v.setAttribute('playsinline', '');
+        v.setAttribute('webkit-playsinline', '');
+      }
+      if (!v.dataset || v.dataset.__txFadeBound) continue;
+      v.dataset.__txFadeBound = '1';
+      if (v.readyState >= 2) {
+        v.classList.add('__tx-ready');
+      } else {
+        v.classList.add('__tx-loading');
+        const markReady = function () {
+          v.classList.remove('__tx-loading');
+          v.classList.add('__tx-ready');
+        };
+        v.addEventListener('loadeddata', markReady, { once: true });
+        v.addEventListener('canplay', markReady, { once: true });
+        v.addEventListener('playing', markReady, { once: true });
+        // Safety fallback so video never stays dim if event was missed
+        setTimeout(markReady, 1200);
+      }
     }
   }
 
