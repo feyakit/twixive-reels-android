@@ -121,4 +121,22 @@ public class WatchedStore {
     public void clearAll() {
         clear();
     }
+
+    private static final String KEY_RESUME_JSON = "resume_state_json";
+
+    @JavascriptInterface
+    public void saveResumeState(String json) {
+        if (TextUtils.isEmpty(json)) return;
+        prefs.edit().putString(KEY_RESUME_JSON, json).apply();
+    }
+
+    @JavascriptInterface
+    public String getResumeStateJson() {
+        return prefs.getString(KEY_RESUME_JSON, "");
+    }
+
+    @JavascriptInterface
+    public void clearResumeState() {
+        prefs.edit().remove(KEY_RESUME_JSON).apply();
+    }
 }

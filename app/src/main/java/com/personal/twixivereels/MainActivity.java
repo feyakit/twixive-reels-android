@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
     private static final String KEY_GLOBAL_MUTE = "global_mute";
     private static final String KEY_PLAYBACK_SPEED = "playback_speed";
     private static final String KEY_HIDE_WATCHED = "hide_watched_enabled";
+    private static final String KEY_RESUME_PLAYBACK = "resume_playback_enabled";
     private static final String KEY_MENU_X = "menu_btn_x";
     private static final String KEY_MENU_Y = "menu_btn_y";
 
@@ -117,6 +118,7 @@ public class MainActivity extends Activity {
     private boolean globalMute = false;
     private float playbackSpeed = 1.0f;
     private boolean hideWatched = true;
+    private boolean resumePlayback = true;
     private boolean earlyInjected = false;
     private String currentSourceUrl = SOURCE_URLS[0];
     private long lastBackPressMs = 0L;
@@ -135,6 +137,7 @@ public class MainActivity extends Activity {
         globalMute = appPrefs.getBoolean(KEY_GLOBAL_MUTE, false);
         playbackSpeed = appPrefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f);
         hideWatched = appPrefs.getBoolean(KEY_HIDE_WATCHED, true);
+        resumePlayback = appPrefs.getBoolean(KEY_RESUME_PLAYBACK, true);
 
         adBlocker = new AdBlocker(this);
         watchedStore = new WatchedStore(this);
@@ -633,7 +636,7 @@ public class MainActivity extends Activity {
         boolean needTimer = globalMute || Math.abs(playbackSpeed - 1.0f) > 0.05f;
         String js = String.format(Locale.ROOT,
                 "(function(){"
-                        + "window.__txMute=%s; window.__txSpeed=%.2f; window.__txHideWatched=%s;"
+                        + "window.__txMute=%s; window.__txSpeed=%.2f; window.__txHideWatched=%s; window.__txResumeEnabled=%s;"
                         + "function applyAll(){"
                         + "  if(document.hidden) return;"
                         + "  var vs=document.querySelectorAll('video');"
@@ -651,6 +654,7 @@ public class MainActivity extends Activity {
                 globalMute ? "true" : "false",
                 playbackSpeed,
                 hideWatched ? "true" : "false",
+                resumePlayback ? "true" : "false",
                 needTimer ? "true" : "false"
         );
         webView.evaluateJavascript(js, null);
@@ -684,12 +688,14 @@ public class MainActivity extends Activity {
         String hideWatchedItem = hideWatched
                 ? "隐藏已看视频：已开启" + countSuffix
                 : "隐藏已看视频：已关闭" + countSuffix;
+        String resumeItem = resumePlayback ? "断点续播：已开启" : "断点续播：已关闭";
         String muteItem = globalMute ? "取消全局静音" : "开启全局静音";
         String speedItem = String.format(Locale.ROOT, "播放倍速（当前 %.2f×）", playbackSpeed);
         String[] items = new String[]{
                 "切换页面 / 榜单",
                 "刷新当前页面",
                 "回到 Reels 首页",
+                resumeItem,
                 hideWatchedItem,
                 "清空已看记录",
                 muteItem,
@@ -720,13 +726,22 @@ public class MainActivity extends Activity {
                             webView.loadUrl(currentSourceUrl);
                             break;
                         case 3:
+                            resumePlayback = !resumePlayback;
+                            appPrefs.edit().putBoolean(KEY_RESUME_PLAYBACK, resumePlayback).apply();
+                            if (!resumePlayback && watchedStore != null) {
+                                watchedStore.clearResumeState();
+                            }
+                            applyVideoPrefsJs();
+                            toast(resumePlayback ? "已开启退出后断点续播" : "已关闭断点续播");
+                            break;
+                        case 4:
                             hideWatched = !hideWatched;
                             appPrefs.edit().putBoolean(KEY_HIDE_WATCHED, hideWatched).apply();
                             applyVideoPrefsJs();
                             toast(hideWatched ? "已开启：下次刷到自动隐藏已看视频" : "已关闭隐藏已看视频，正在刷新");
                             webView.reload();
                             break;
-                        case 4:
+                        case 5:
                             if (watchedStore != null) watchedStore.clear();
                             webView.evaluateJavascript(
                                     "(function(){ if(window.__txClearWatched){ window.__txClearWatched(); } else { try{ localStorage.removeItem('__tx_watched_ids_v1'); }catch(e){} } })();",
@@ -734,43 +749,43 @@ public class MainActivity extends Activity {
                             toast("已清空已看记录，正在刷新");
                             webView.reload();
                             break;
-                        case 5:
+                        case 6:
                             globalMute = !globalMute;
                             appPrefs.edit().putBoolean(KEY_GLOBAL_MUTE, globalMute).apply();
                             applyVideoPrefsJs();
                             toast(globalMute ? "已开启全局静音" : "已关闭全局静音（可在页面手动开声）");
                             break;
-                        case 6:
+                        case 7:
                             showSpeedPicker();
                             break;
-                        case 7:
+                        case 8:
                             boolean nextStrict = !adBlocker.isStrictMode();
                             adBlocker.setStrictMode(nextStrict);
                             toast(nextStrict ? "已开启严格去广告，正在刷新" : "已关闭严格去广告，正在刷新");
                             webView.reload();
                             break;
-                        case 8:
+                        case 9:
                             showDomainInspectorDialog();
                             break;
-                        case 9:
+                        case 10:
                             showCustomHostsDialog();
                             break;
-                        case 10:
+                        case 11:
                             appUpdater.checkForUpdates(false);
                             break;
-                        case 11:
+                        case 12:
                             appUpdater.showSettingsDialog();
                             break;
-                        case 12:
+                        case 13:
                             copyToClipboard(webView.getUrl() != null ? webView.getUrl() : currentSourceUrl);
                             toast("已复制链接");
                             break;
-                        case 13:
+                        case 14:
                             webView.clearCache(true);
                             adBlocker.resetBlockedCount();
                             toast("已清理缓存并重置拦截计数");
                             break;
-                        case 14:
+                        case 15:
                             openExternal(webView.getUrl() != null ? webView.getUrl() : currentSourceUrl);
                             break;
                     }
@@ -1003,6 +1018,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (webView != null && resumePlayback) {
+            webView.evaluateJavascript("if(window.__txSaveResumeNow){window.__txSaveResumeNow();}", null);
+        }
         super.onPause();
         if (webView != null) webView.onPause();
     }
@@ -1010,7 +1028,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null) webView.onResume();
+        if (webView != null) {
+            webView.onResume();
+            if (resumePlayback) {
+                webView.postDelayed(() -> {
+                    if (webView != null && !isFinishing() && !isDestroyed()) {
+                        webView.evaluateJavascript(
+                                "if(window.__txResumeActiveVideo){window.__txResumeActiveVideo();}", null);
+                    }
+                }, 180);
+            }
+        }
         if (appUpdater != null) appUpdater.onHostResume();
     }
 

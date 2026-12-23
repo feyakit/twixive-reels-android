@@ -390,6 +390,30 @@
         try { localStorage.removeItem(window.__txWatchedKey); } catch (e) {}
         try { if (window.TxWatched && window.TxWatched.clearAll) window.TxWatched.clearAll(); } catch (e) {}
       };
+
+      // Pre-load resume target keys BEFORE any checkAndHandleWatched call
+      window.__txResumeKey = '__tx_resume_state_v1';
+      window.__txResumeTarget = null;
+      window.__txResumeTargetKeys = new Set();
+      try {
+        let rRaw = '';
+        if (window.TxWatched && window.TxWatched.getResumeStateJson) {
+          rRaw = window.TxWatched.getResumeStateJson() || '';
+        }
+        if (!rRaw) {
+          rRaw = localStorage.getItem(window.__txResumeKey) || '';
+        }
+        if (rRaw) {
+          const rParsed = JSON.parse(rRaw);
+          if (rParsed && typeof rParsed === 'object' && Array.isArray(rParsed.keys) && rParsed.keys.length > 0) {
+            window.__txResumeTarget = rParsed;
+            for (let i = 0; i < rParsed.keys.length; i++) {
+              window.__txResumeTargetKeys.add(rParsed.keys[i]);
+              window.__txWatchedSession.add(rParsed.keys[i]);
+            }
+          }
+        }
+      } catch (e) {}
     }
 
     function getVideoKeys(v) {
@@ -721,6 +745,132 @@
       if (i === 1 && v.preload !== 'auto') {
         v.preload = 'auto';
       }
+    }
+    // 6) Resume playback state (survives backgrounding and full app restarts)
+    if (!window.__txResumeInit) {
+      window.__txResumeInit = true;
+      window.__txResumeDone = false;
+      window.__txResumeLastSave = 0;
+
+      window.__txFindActiveVideo = function () {
+        const list = document.querySelectorAll('video');
+        if (!list.length) return null;
+        let best = null;
+        let bestScore = -1;
+        const vh = window.innerHeight || 700;
+        for (let i = 0; i < list.length; i++) {
+          const v = list[i];
+          const r = v.getBoundingClientRect();
+          const visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+          const score = (!v.paused ? 1000 : 0) + visH;
+          if (score > bestScore && visH > 40) {
+            bestScore = score;
+            best = v;
+          }
+        }
+        return best || list[0];
+      };
+
+      window.__txSaveResumeNow = function (forceVideo) {
+        if (window.__txResumeEnabled === false) return;
+        const v = forceVideo || window.__txFindActiveVideo();
+        if (!v) return;
+        const keys = getVideoKeys(v);
+        if (!keys || keys.length === 0) return;
+        const scroller = findScrollContainer(v);
+        const state = {
+          url: location.href,
+          keys: keys,
+          time: (typeof v.currentTime === 'number' && isFinite(v.currentTime)) ? v.currentTime : 0,
+          scrollY: scroller ? (scroller.scrollTop || 0) : (window.scrollY || 0),
+          savedAt: Date.now()
+        };
+        const json = JSON.stringify(state);
+        try { localStorage.setItem(window.__txResumeKey, json); } catch (e) {}
+        try {
+          if (window.TxWatched && window.TxWatched.saveResumeState) {
+            window.TxWatched.saveResumeState(json);
+          }
+        } catch (e) {}
+      };
+
+      window.__txResumeActiveVideo = function () {
+        if (window.__txResumeEnabled === false) return;
+        const v = window.__txFindActiveVideo();
+        if (!v) return;
+        try {
+          if (v.paused) {
+            const p = v.play();
+            if (p && typeof p.catch === 'function') p.catch(function () {});
+          }
+        } catch (e) {}
+      };
+
+      window.__txTryRestoreResume = function () {
+        if (window.__txResumeEnabled === false || window.__txResumeDone || !window.__txResumeTarget) return false;
+        const target = window.__txResumeTarget;
+        const list = document.querySelectorAll('video');
+        for (let i = 0; i < list.length; i++) {
+          const v = list[i];
+          const keys = getVideoKeys(v);
+          let matched = false;
+          for (let k = 0; k < keys.length; k++) {
+            if (window.__txResumeTargetKeys.has(keys[k])) {
+              matched = true;
+              break;
+            }
+          }
+          if (matched) {
+            window.__txResumeDone = true;
+            try { v.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (e) {}
+            const seekTo = target.time || 0;
+            const applySeekAndPlay = function () {
+              try {
+                if (seekTo > 1 && (!v.duration || seekTo < v.duration - 1)) {
+                  v.currentTime = seekTo;
+                }
+              } catch (e) {}
+              try {
+                const p = v.play();
+                if (p && typeof p.catch === 'function') p.catch(function () {});
+              } catch (e) {}
+            };
+            if (v.readyState >= 1) {
+              applySeekAndPlay();
+            } else {
+              v.addEventListener('loadedmetadata', applySeekAndPlay, { once: true });
+            }
+            return true;
+          }
+        }
+        return false;
+      };
+
+      document.addEventListener('timeupdate', function (e) {
+        if (window.__txResumeEnabled === false) return;
+        const el = e.target;
+        if (!el || el.tagName !== 'VIDEO' || el.paused) return;
+        const now = Date.now();
+        if (now - window.__txResumeLastSave < 1500) return;
+        window.__txResumeLastSave = now;
+        window.__txSaveResumeNow(el);
+      }, true);
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) {
+          window.__txSaveResumeNow();
+        } else {
+          window.__txResumeActiveVideo();
+        }
+      });
+
+      window.addEventListener('pagehide', function () {
+        window.__txSaveResumeNow();
+      });
+    }
+
+    if (window.__txTryRestoreResume) {
+      window.__txTryRestoreResume();
     }
   }
 
