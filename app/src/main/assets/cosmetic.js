@@ -329,6 +329,10 @@
       window.__txWatchedMax = 3000;
       window.__txWatchedSession = new Set();
       window.__txWatchedTimers = new WeakMap();
+      window.__txSkippedKeys = new Set();
+      window.__txSkippedCount = 0;
+      window.__txLastSkipAt = 0;
+      window.__txConsecutiveSkips = 0;
 
       let lsArr = [];
       try {
@@ -353,10 +357,16 @@
       window.__txWatchedSet = new Set(merged);
       window.__txWatchedOrder = Array.from(window.__txWatchedSet);
 
-      window.__txSaveWatched = function (addedKey) {
+      window.__txSaveWatched = function (addedKeys) {
         try {
-          if (addedKey && window.TxWatched && window.TxWatched.addKey) {
-            window.TxWatched.addKey(addedKey);
+          if (addedKeys && addedKeys.length && window.TxWatched) {
+            if (window.TxWatched.mergeJson) {
+              window.TxWatched.mergeJson(JSON.stringify(addedKeys));
+            } else if (window.TxWatched.addKey) {
+              for (let i = 0; i < addedKeys.length; i++) {
+                window.TxWatched.addKey(addedKeys[i]);
+              }
+            }
           }
           if (window.__txWatchedOrder.length > window.__txWatchedMax) {
             window.__txWatchedOrder = window.__txWatchedOrder.slice(-window.__txWatchedMax);
@@ -367,30 +377,42 @@
       window.__txGetWatchedCount = function () {
         return window.__txWatchedSet ? window.__txWatchedSet.size : 0;
       };
+      window.__txGetSkippedCount = function () {
+        return window.__txSkippedCount || 0;
+      };
       window.__txClearWatched = function () {
         window.__txWatchedOrder = [];
         window.__txWatchedSet = new Set();
         window.__txWatchedSession = new Set();
+        window.__txSkippedKeys = new Set();
+        window.__txSkippedCount = 0;
+        window.__txConsecutiveSkips = 0;
         try { localStorage.removeItem(window.__txWatchedKey); } catch (e) {}
         try { if (window.TxWatched && window.TxWatched.clearAll) window.TxWatched.clearAll(); } catch (e) {}
       };
     }
 
-    function getVideoKey(v) {
-      if (!v) return '';
+    function getVideoKeys(v) {
+      const keys = [];
+      if (!v) return keys;
+      function push(k) {
+        if (k && keys.indexOf(k) === -1) keys.push(k);
+      }
 
-      // 1) Nearest X/Twitter /status/<id> link (most stable across sessions & HLS/blob changes)
+      // 1) Nearest X/Twitter /status/<id> link or data-*-id (most stable across sessions)
       let p = v;
-      for (let d = 0; d < 6 && p && p !== document.body; d++) {
-        const a = p.querySelector && p.querySelector('a[href*="/status/"]');
-        if (a && a.href) {
-          const m = a.href.match(/\/status\/(\d{10,25})/);
-          if (m) return 'tweet:' + m[1];
+      for (let d = 0; d < 7 && p && p !== document.body; d++) {
+        if (p.querySelectorAll) {
+          const a = p.querySelector('a[href*="/status/"]');
+          if (a && a.href) {
+            const m = a.href.match(/\/status\/(\d{10,25})/);
+            if (m) push('tweet:' + m[1]);
+          }
         }
         if (p.getAttribute) {
           const did = p.getAttribute('data-tweet-id') || p.getAttribute('data-post-id')
             || p.getAttribute('data-video-id') || p.getAttribute('data-item-id');
-          if (did && did.length >= 4) return 'id:' + did;
+          if (did && did.length >= 4) push('id:' + did);
         }
         p = p.parentElement;
         if (p && p.querySelectorAll && p.querySelectorAll('video').length > 1) break;
@@ -400,9 +422,9 @@
       const poster = v.poster || (v.getAttribute && v.getAttribute('poster')) || '';
       if (poster && poster.indexOf('https://') === 0) {
         const pm = poster.match(/(?:amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/(\d{8,25})/);
-        if (pm) return 'media:' + pm[1];
+        if (pm) push('media:' + pm[1]);
         const pq = poster.indexOf('?');
-        return 'poster:' + (pq >= 0 ? poster.substring(0, pq) : poster).toLowerCase();
+        push('poster:' + (pq >= 0 ? poster.substring(0, pq) : poster).toLowerCase());
       }
 
       // 3) Direct https:// video URL stripped of query params
@@ -413,9 +435,13 @@
       }
       if (src && src.indexOf('https://') === 0) {
         const q = src.indexOf('?');
-        return (q >= 0 ? src.substring(0, q) : src).toLowerCase();
+        push((q >= 0 ? src.substring(0, q) : src).toLowerCase());
       }
-      return '';
+      return keys;
+    }
+
+    function getPrimaryKey(keys) {
+      return (keys && keys.length > 0) ? keys[0] : '';
     }
 
     function isProtectedRoot(el) {
@@ -431,7 +457,7 @@
     function findSingleVideoCard(v) {
       let bestCard = null;
       let p = v.parentElement;
-      for (let d = 0; d < 6 && p; d++) {
+      for (let d = 0; d < 7 && p; d++) {
         if (isProtectedRoot(p)) break;
         const vidCount = p.querySelectorAll ? p.querySelectorAll('video').length : 0;
         if (vidCount !== 1) break;
@@ -440,28 +466,81 @@
         const stAttr = (p.getAttribute && p.getAttribute('style') || '').toLowerCase();
         const isExplicitCard = tag === 'ARTICLE' || tag === 'LI'
             || cls.indexOf('snap-start') !== -1 || cls.indexOf('snap-center') !== -1
+            || cls.indexOf('swiper-slide') !== -1
+            || cls.indexOf('h-screen') !== -1 || cls.indexOf('h-dvh') !== -1
+            || cls.indexOf('100dvh') !== -1 || cls.indexOf('100vh') !== -1
+            || cls.indexOf('min-h-screen') !== -1
+            || cls.indexOf('reel-item') !== -1 || cls.indexOf('reel-card') !== -1
+            || cls.indexOf('video-card') !== -1 || cls.indexOf('video-item') !== -1
             || stAttr.indexOf('scroll-snap-align') !== -1
             || (p.hasAttribute && p.hasAttribute('data-index'));
         if (isExplicitCard) {
           bestCard = p;
-          break;
+          // Prefer outer slide container if still single-video and not protected
+          const parent = p.parentElement;
+          if (!parent || isProtectedRoot(parent)
+              || (parent.querySelectorAll && parent.querySelectorAll('video').length !== 1)) {
+            break;
+          }
         }
         p = p.parentElement;
       }
       return bestCard;
     }
 
-    function hideWatchedCard(v, key) {
-      if (!v) return;
-      if (v.dataset && v.dataset.__txHiddenKey === key) return;
-      const totalVideos = document.querySelectorAll ? document.querySelectorAll('video').length : 0;
-      const target = findSingleVideoCard(v);
-      // NEVER blank out the whole app when there is no explicit multi-card feed item!
-      if (!target) {
-        if (totalVideos < 2) {
-          return;
+    function findScrollContainer(el) {
+      let p = el ? el.parentElement : null;
+      while (p && p !== document.body && p !== document.documentElement) {
+        const st = window.getComputedStyle ? window.getComputedStyle(p) : null;
+        if (st && (st.overflowY === 'auto' || st.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 40) {
+          return p;
         }
-        return;
+        p = p.parentElement;
+      }
+      return document.scrollingElement || document.documentElement || document.body;
+    }
+
+    function autoSkipCurrentVideo(v, key) {
+      const now = Date.now();
+      if (now - window.__txLastSkipAt < 280) return;
+      if (window.__txConsecutiveSkips >= 15) return;
+      window.__txLastSkipAt = now;
+      window.__txConsecutiveSkips++;
+
+      if (!window.__txSkippedKeys.has(key)) {
+        window.__txSkippedKeys.add(key);
+        window.__txSkippedCount++;
+      }
+
+      try { v.pause(); } catch (e) {}
+
+      // Try clicking an explicit next-reel button if present
+      const nextBtn = document.querySelector(
+        'button[aria-label*="next" i], button[aria-label*="次"], button[title*="next" i]'
+      );
+      if (nextBtn) {
+        try { nextBtn.click(); return; } catch (e) {}
+      }
+
+      // Otherwise scroll down by one viewport height on the Reels scroll container
+      const scroller = findScrollContainer(v);
+      const step = (scroller && scroller.clientHeight > 200) ? scroller.clientHeight : (window.innerHeight || 700);
+      try {
+        scroller.scrollBy({ top: step, behavior: 'auto' });
+      } catch (e) {
+        try { window.scrollBy(0, step); } catch (e2) {}
+      }
+    }
+
+    function hideWatchedCard(v, key) {
+      if (!v) return false;
+      if (v.dataset && v.dataset.__txHiddenKey === key) return true;
+      const target = findSingleVideoCard(v);
+      // If we can't safely isolate a feed card (e.g. single-video virtualized shell),
+      // auto-skip to the next Reel instead of blanking out #__next!
+      if (!target) {
+        autoSkipCurrentVideo(v, key);
+        return true;
       }
       if (v.dataset) v.dataset.__txHiddenKey = key;
       try { v.pause(); } catch (e) {}
@@ -471,6 +550,11 @@
       try { target.style.setProperty('margin', '0', 'important'); } catch (e) {}
       try { target.style.setProperty('padding', '0', 'important'); } catch (e) {}
       try { target.style.setProperty('overflow', 'hidden', 'important'); } catch (e) {}
+      if (!window.__txSkippedKeys.has(key)) {
+        window.__txSkippedKeys.add(key);
+        window.__txSkippedCount++;
+      }
+      return true;
     }
 
     function unhideCardIfReused(v, currentKey) {
@@ -487,27 +571,49 @@
 
     function checkAndHandleWatched(v) {
       if (!v || window.__txHideWatched === false) return false;
-      const key = getVideoKey(v);
-      if (!key) return false;
-      if (v.dataset && v.dataset.__txHiddenKey && v.dataset.__txHiddenKey !== key) {
-        unhideCardIfReused(v, key);
+      const keys = getVideoKeys(v);
+      if (keys.length === 0) return false;
+      const primaryKey = getPrimaryKey(keys);
+
+      if (v.dataset && v.dataset.__txHiddenKey && keys.indexOf(v.dataset.__txHiddenKey) === -1) {
+        unhideCardIfReused(v, primaryKey);
       }
-      if (window.__txWatchedSet && window.__txWatchedSet.has(key)
-          && !(window.__txWatchedSession && window.__txWatchedSession.has(key))) {
-        hideWatchedCard(v, key);
-        return true;
+
+      // Skip if any key was just recorded during THIS session
+      for (let i = 0; i < keys.length; i++) {
+        if (window.__txWatchedSession && window.__txWatchedSession.has(keys[i])) {
+          window.__txConsecutiveSkips = 0;
+          return false;
+        }
       }
+
+      // Hide/skip if ANY candidate key matches a previously watched video
+      for (let i = 0; i < keys.length; i++) {
+        if (window.__txWatchedSet && window.__txWatchedSet.has(keys[i])) {
+          return hideWatchedCard(v, keys[i]);
+        }
+      }
+
+      window.__txConsecutiveSkips = 0;
       return false;
     }
 
     function markVideoWatched(v) {
-      const key = getVideoKey(v);
-      if (!key) return;
-      if (window.__txWatchedSet.has(key)) return;
-      window.__txWatchedSet.add(key);
-      window.__txWatchedSession.add(key);
-      window.__txWatchedOrder.push(key);
-      window.__txSaveWatched(key);
+      const keys = getVideoKeys(v);
+      if (keys.length === 0) return;
+      const newlyAdded = [];
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        window.__txWatchedSession.add(k);
+        if (!window.__txWatchedSet.has(k)) {
+          window.__txWatchedSet.add(k);
+          window.__txWatchedOrder.push(k);
+          newlyAdded.push(k);
+        }
+      }
+      if (newlyAdded.length > 0) {
+        window.__txSaveWatched(newlyAdded);
+      }
     }
 
     // Bind capture-phase media listeners once for instant 0ms hiding on newly loaded/reused videos

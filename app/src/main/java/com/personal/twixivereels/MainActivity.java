@@ -657,15 +657,30 @@ public class MainActivity extends Activity {
     }
 
     private void showControlMenu() {
-        openControlMenuDialog(watchedStore != null ? watchedStore.count() : 0);
+        final int recorded = watchedStore != null ? watchedStore.count() : 0;
+        if (webView == null) {
+            openControlMenuDialog(recorded, 0);
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){ return window.__txGetSkippedCount ? window.__txGetSkippedCount() : 0; })();",
+                val -> {
+                    int skipped = 0;
+                    if (val != null) {
+                        try { skipped = Integer.parseInt(val.replace("\"", "").trim()); }
+                        catch (Exception ignored) {}
+                    }
+                    openControlMenuDialog(recorded, skipped);
+                }
+        );
     }
 
-    private void openControlMenuDialog(int watchedCount) {
+    private void openControlMenuDialog(int watchedCount, int skippedCount) {
         String currentVer = appUpdater.getCurrentVersionName();
         String strictStatus = adBlocker.isStrictMode()
                 ? "严格去广告：已开启（已拦 " + adBlocker.getBlockedCount() + " 次）"
                 : "严格去广告：已关闭";
-        String countSuffix = watchedCount >= 0 ? "（已记 " + watchedCount + " 条）" : "";
+        String countSuffix = "（记 " + watchedCount + " / 跳 " + skippedCount + "）";
         String hideWatchedItem = hideWatched
                 ? "隐藏已看视频：已开启" + countSuffix
                 : "隐藏已看视频：已关闭" + countSuffix;
