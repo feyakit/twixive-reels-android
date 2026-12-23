@@ -111,6 +111,7 @@ public class MainActivity extends Activity {
 
     private AdBlocker adBlocker;
     private WatchedStore watchedStore;
+    private FeedFilter feedFilter;
     private AppUpdater appUpdater;
     private String cosmeticJs = "";
 
@@ -141,6 +142,7 @@ public class MainActivity extends Activity {
 
         adBlocker = new AdBlocker(this);
         watchedStore = new WatchedStore(this);
+        feedFilter = new FeedFilter(watchedStore);
         appUpdater = new AppUpdater(this);
         cosmeticJs = loadAssetText("cosmetic.js");
 
@@ -392,6 +394,12 @@ public class MainActivity extends Activity {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             if (request != null && adBlocker.shouldBlock(request.getUrl())) {
                 return EMPTY_RESPONSE;
+            }
+            if (feedFilter != null) {
+                WebResourceResponse filtered = feedFilter.maybeFilter(request, hideWatched);
+                if (filtered != null) {
+                    return filtered;
+                }
             }
             return super.shouldInterceptRequest(view, request);
         }
@@ -661,9 +669,10 @@ public class MainActivity extends Activity {
     }
 
     private void showControlMenu() {
-        final int recorded = watchedStore != null ? watchedStore.count() : 0;
+        final int recorded = watchedStore != null ? watchedStore.videoCount() : 0;
+        final int netFiltered = feedFilter != null ? feedFilter.getFilteredCount() : 0;
         if (webView == null) {
-            openControlMenuDialog(recorded, 0);
+            openControlMenuDialog(recorded, netFiltered);
             return;
         }
         webView.evaluateJavascript(
@@ -674,7 +683,7 @@ public class MainActivity extends Activity {
                         try { skipped = Integer.parseInt(val.replace("\"", "").trim()); }
                         catch (Exception ignored) {}
                     }
-                    openControlMenuDialog(recorded, skipped);
+                    openControlMenuDialog(recorded, netFiltered + skipped);
                 }
         );
     }
@@ -684,20 +693,20 @@ public class MainActivity extends Activity {
         String strictStatus = adBlocker.isStrictMode()
                 ? "严格去广告：已开启（已拦 " + adBlocker.getBlockedCount() + " 次）"
                 : "严格去广告：已关闭";
-        String countSuffix = "（记 " + watchedCount + " / 跳 " + skippedCount + "）";
+        String countSuffix = "（已看 " + watchedCount + " / 过滤 " + skippedCount + "）";
         String hideWatchedItem = hideWatched
                 ? "隐藏已看视频：已开启" + countSuffix
                 : "隐藏已看视频：已关闭" + countSuffix;
-        String resumeItem = resumePlayback ? "断点续播：已开启" : "断点续播：已关闭";
+        String resumeItem = resumePlayback ? "后台返回自动续播：已开启" : "后台返回自动续播：已关闭";
         String muteItem = globalMute ? "取消全局静音" : "开启全局静音";
         String speedItem = String.format(Locale.ROOT, "播放倍速（当前 %.2f×）", playbackSpeed);
         String[] items = new String[]{
                 "切换页面 / 榜单",
                 "刷新当前页面",
                 "回到 Reels 首页",
-                resumeItem,
                 hideWatchedItem,
                 "清空已看记录",
+                resumeItem,
                 muteItem,
                 speedItem,
                 strictStatus,
@@ -718,36 +727,46 @@ public class MainActivity extends Activity {
                             showSourcePicker();
                             break;
                         case 1:
+                            if (feedFilter != null) feedFilter.clearCache();
                             webView.reload();
                             break;
                         case 2:
+                            if (feedFilter != null) feedFilter.clearCache();
                             currentSourceUrl = SOURCE_URLS[0];
                             appPrefs.edit().putString(KEY_SOURCE_URL, currentSourceUrl).apply();
                             webView.loadUrl(currentSourceUrl);
                             break;
                         case 3:
+                            hideWatched = !hideWatched;
+                            appPrefs.edit().putBoolean(KEY_HIDE_WATCHED, hideWatched).apply();
+                            if (feedFilter != null) {
+                                feedFilter.clearCache();
+                                if (!hideWatched) feedFilter.resetFilteredCount();
+                            }
+                            applyVideoPrefsJs();
+                            toast(hideWatched ? "已开启：已看视频将在数据源头直接过滤" : "已关闭隐藏已看视频，正在刷新");
+                            webView.reload();
+                            break;
+                        case 4:
+                            if (watchedStore != null) watchedStore.clear();
+                            if (feedFilter != null) {
+                                feedFilter.clearCache();
+                                feedFilter.resetFilteredCount();
+                            }
+                            webView.evaluateJavascript(
+                                    "(function(){ if(window.__txClearWatched){ window.__txClearWatched(); } else { try{ localStorage.removeItem('__tx_watched_ids_v1'); localStorage.removeItem('twixive_reels_state'); }catch(e){} } })();",
+                                    null);
+                            toast("已清空已看记录，正在刷新");
+                            webView.reload();
+                            break;
+                        case 5:
                             resumePlayback = !resumePlayback;
                             appPrefs.edit().putBoolean(KEY_RESUME_PLAYBACK, resumePlayback).apply();
                             if (!resumePlayback && watchedStore != null) {
                                 watchedStore.clearResumeState();
                             }
                             applyVideoPrefsJs();
-                            toast(resumePlayback ? "已开启退出后断点续播" : "已关闭断点续播");
-                            break;
-                        case 4:
-                            hideWatched = !hideWatched;
-                            appPrefs.edit().putBoolean(KEY_HIDE_WATCHED, hideWatched).apply();
-                            applyVideoPrefsJs();
-                            toast(hideWatched ? "已开启：下次刷到自动隐藏已看视频" : "已关闭隐藏已看视频，正在刷新");
-                            webView.reload();
-                            break;
-                        case 5:
-                            if (watchedStore != null) watchedStore.clear();
-                            webView.evaluateJavascript(
-                                    "(function(){ if(window.__txClearWatched){ window.__txClearWatched(); } else { try{ localStorage.removeItem('__tx_watched_ids_v1'); }catch(e){} } })();",
-                                    null);
-                            toast("已清空已看记录，正在刷新");
-                            webView.reload();
+                            toast(resumePlayback ? "已开启后台返回自动续播" : "已关闭后台返回自动续播");
                             break;
                         case 6:
                             globalMute = !globalMute;
@@ -1018,11 +1037,19 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (webView != null && resumePlayback) {
-            webView.evaluateJavascript("if(window.__txSaveResumeNow){window.__txSaveResumeNow();}", null);
+        if (webView != null) {
+            webView.evaluateJavascript("if(window.__txOnAppPause){window.__txOnAppPause();}", null);
         }
         super.onPause();
         if (webView != null) webView.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        if (watchedStore != null) {
+            watchedStore.flushSync();
+        }
+        super.onStop();
     }
 
     @Override
@@ -1044,6 +1071,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (watchedStore != null) {
+            watchedStore.flushSync();
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();
