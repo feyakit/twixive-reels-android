@@ -172,6 +172,13 @@ public class MainActivity extends Activity {
             }
         }
 
+        // Safety fallback: ensure WebView never stays invisible if progress stalls
+        rootLayout.postDelayed(() -> {
+            if (webView != null && webView.getAlpha() < 1f) {
+                webView.animate().alpha(1f).setDuration(200).start();
+            }
+        }, 1200);
+
         // Delay update check so initial Reels load gets 100% of network & CPU
         rootLayout.postDelayed(() -> {
             if (!isFinishing() && !isDestroyed()) {

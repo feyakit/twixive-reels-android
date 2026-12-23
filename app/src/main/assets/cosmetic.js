@@ -418,33 +418,53 @@
       return '';
     }
 
+    function isProtectedRoot(el) {
+      if (!el) return true;
+      const tag = el.tagName ? el.tagName.toUpperCase() : '';
+      if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN' || tag === 'HEADER' || tag === 'NAV') return true;
+      const id = (el.id || '').toLowerCase();
+      if (id === '__next' || id === 'root' || id === 'app' || id === 'main') return true;
+      if (el.querySelector && el.querySelector('nav, header, [role="navigation"]')) return true;
+      return false;
+    }
+
     function findSingleVideoCard(v) {
-      let target = v;
+      let bestCard = null;
       let p = v.parentElement;
-      for (let d = 0; d < 6 && p && p !== document.body && p !== document.documentElement; d++) {
-        const tag = p.tagName ? p.tagName.toUpperCase() : '';
-        if (tag === 'MAIN' || tag === 'BODY' || tag === 'HTML') break;
+      for (let d = 0; d < 6 && p; d++) {
+        if (isProtectedRoot(p)) break;
         const vidCount = p.querySelectorAll ? p.querySelectorAll('video').length : 0;
         if (vidCount !== 1) break;
+        const tag = p.tagName ? p.tagName.toUpperCase() : '';
         const cls = (typeof p.className === 'string' ? p.className : '').toLowerCase();
         const stAttr = (p.getAttribute && p.getAttribute('style') || '').toLowerCase();
-        target = p;
-        if (tag === 'ARTICLE' || tag === 'LI'
+        const isExplicitCard = tag === 'ARTICLE' || tag === 'LI'
             || cls.indexOf('snap-start') !== -1 || cls.indexOf('snap-center') !== -1
-            || stAttr.indexOf('scroll-snap-align') !== -1) {
+            || stAttr.indexOf('scroll-snap-align') !== -1
+            || (p.hasAttribute && p.hasAttribute('data-index'));
+        if (isExplicitCard) {
+          bestCard = p;
           break;
         }
         p = p.parentElement;
       }
-      return target;
+      return bestCard;
     }
 
     function hideWatchedCard(v, key) {
       if (!v) return;
       if (v.dataset && v.dataset.__txHiddenKey === key) return;
+      const totalVideos = document.querySelectorAll ? document.querySelectorAll('video').length : 0;
+      const target = findSingleVideoCard(v);
+      // NEVER blank out the whole app when there is no explicit multi-card feed item!
+      if (!target) {
+        if (totalVideos < 2) {
+          return;
+        }
+        return;
+      }
       if (v.dataset) v.dataset.__txHiddenKey = key;
       try { v.pause(); } catch (e) {}
-      const target = findSingleVideoCard(v);
       hideElement(target);
       try { target.style.setProperty('min-height', '0', 'important'); } catch (e) {}
       try { target.style.setProperty('max-height', '0', 'important'); } catch (e) {}
@@ -458,6 +478,7 @@
       if (v.dataset.__txHiddenKey === currentKey) return;
       delete v.dataset.__txHiddenKey;
       const target = findSingleVideoCard(v);
+      if (!target) return;
       ['display', 'visibility', 'height', 'min-height', 'max-height', 'margin', 'padding', 'overflow', 'pointer-events']
         .forEach(function (prop) {
           try { target.style.removeProperty(prop); } catch (e) {}
