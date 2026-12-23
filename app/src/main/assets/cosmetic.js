@@ -322,24 +322,42 @@
       }
     }
 
-    // 5) Smart preloading + offscreen decoder release + gentle expo-out settle + hide watched videos
+    // 5) Smart preloading + offscreen decoder release + gentle expo-out settle + dual-persisted hide watched videos
     if (!window.__txWatchedInit) {
       window.__txWatchedInit = true;
       window.__txWatchedKey = '__tx_watched_ids_v1';
-      window.__txWatchedMax = 2000;
+      window.__txWatchedMax = 3000;
       window.__txWatchedSession = new Set();
       window.__txWatchedTimers = new WeakMap();
+
+      let lsArr = [];
       try {
         const raw = localStorage.getItem(window.__txWatchedKey);
-        const arr = raw ? JSON.parse(raw) : [];
-        window.__txWatchedOrder = Array.isArray(arr) ? arr.slice(-window.__txWatchedMax) : [];
-      } catch (e) {
-        window.__txWatchedOrder = [];
-      }
-      window.__txWatchedSet = new Set(window.__txWatchedOrder);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) lsArr = parsed;
+      } catch (e) {}
 
-      window.__txSaveWatched = function () {
+      let nativeArr = [];
+      try {
+        if (window.TxWatched && window.TxWatched.getAllJson) {
+          const nRaw = window.TxWatched.getAllJson();
+          const nParsed = nRaw ? JSON.parse(nRaw) : [];
+          if (Array.isArray(nParsed)) nativeArr = nParsed;
+          if (lsArr.length > 0 && window.TxWatched.mergeJson) {
+            window.TxWatched.mergeJson(JSON.stringify(lsArr));
+          }
+        }
+      } catch (e) {}
+
+      const merged = nativeArr.concat(lsArr).slice(-window.__txWatchedMax);
+      window.__txWatchedSet = new Set(merged);
+      window.__txWatchedOrder = Array.from(window.__txWatchedSet);
+
+      window.__txSaveWatched = function (addedKey) {
         try {
+          if (addedKey && window.TxWatched && window.TxWatched.addKey) {
+            window.TxWatched.addKey(addedKey);
+          }
           if (window.__txWatchedOrder.length > window.__txWatchedMax) {
             window.__txWatchedOrder = window.__txWatchedOrder.slice(-window.__txWatchedMax);
           }
@@ -354,11 +372,40 @@
         window.__txWatchedSet = new Set();
         window.__txWatchedSession = new Set();
         try { localStorage.removeItem(window.__txWatchedKey); } catch (e) {}
+        try { if (window.TxWatched && window.TxWatched.clearAll) window.TxWatched.clearAll(); } catch (e) {}
       };
     }
 
     function getVideoKey(v) {
       if (!v) return '';
+
+      // 1) Nearest X/Twitter /status/<id> link (most stable across sessions & HLS/blob changes)
+      let p = v;
+      for (let d = 0; d < 6 && p && p !== document.body; d++) {
+        const a = p.querySelector && p.querySelector('a[href*="/status/"]');
+        if (a && a.href) {
+          const m = a.href.match(/\/status\/(\d{10,25})/);
+          if (m) return 'tweet:' + m[1];
+        }
+        if (p.getAttribute) {
+          const did = p.getAttribute('data-tweet-id') || p.getAttribute('data-post-id')
+            || p.getAttribute('data-video-id') || p.getAttribute('data-item-id');
+          if (did && did.length >= 4) return 'id:' + did;
+        }
+        p = p.parentElement;
+        if (p && p.querySelectorAll && p.querySelectorAll('video').length > 1) break;
+      }
+
+      // 2) Stable poster thumbnail media ID (works even when video.src is blob:)
+      const poster = v.poster || (v.getAttribute && v.getAttribute('poster')) || '';
+      if (poster && poster.indexOf('https://') === 0) {
+        const pm = poster.match(/(?:amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/(\d{8,25})/);
+        if (pm) return 'media:' + pm[1];
+        const pq = poster.indexOf('?');
+        return 'poster:' + (pq >= 0 ? poster.substring(0, pq) : poster).toLowerCase();
+      }
+
+      // 3) Direct https:// video URL stripped of query params
       let src = v.currentSrc || v.src || '';
       if (!src) {
         const s = v.querySelector && v.querySelector('source');
@@ -368,24 +415,10 @@
         const q = src.indexOf('?');
         return (q >= 0 ? src.substring(0, q) : src).toLowerCase();
       }
-      // Fallback: nearest X/Twitter status link
-      let p = v.parentElement;
-      for (let d = 0; d < 4 && p && p !== document.body; d++) {
-        const a = p.querySelector && p.querySelector('a[href*="/status/"]');
-        if (a && a.href) {
-          const m = a.href.match(/\/status\/(\d{10,25})/);
-          if (m) return 'tweet:' + m[1];
-        }
-        p = p.parentElement;
-      }
       return '';
     }
 
-    function hideWatchedCard(v) {
-      if (!v || (v.dataset && v.dataset.__txWatchedHidden)) return;
-      if (v.dataset) v.dataset.__txWatchedHidden = '1';
-      try { v.pause(); } catch (e) {}
-      // Walk up to the single-video Reels card container without ever hiding multi-video wrappers
+    function findSingleVideoCard(v) {
       let target = v;
       let p = v.parentElement;
       for (let d = 0; d < 6 && p && p !== document.body && p !== document.documentElement; d++) {
@@ -403,12 +436,47 @@
         }
         p = p.parentElement;
       }
+      return target;
+    }
+
+    function hideWatchedCard(v, key) {
+      if (!v) return;
+      if (v.dataset && v.dataset.__txHiddenKey === key) return;
+      if (v.dataset) v.dataset.__txHiddenKey = key;
+      try { v.pause(); } catch (e) {}
+      const target = findSingleVideoCard(v);
       hideElement(target);
       try { target.style.setProperty('min-height', '0', 'important'); } catch (e) {}
       try { target.style.setProperty('max-height', '0', 'important'); } catch (e) {}
       try { target.style.setProperty('margin', '0', 'important'); } catch (e) {}
       try { target.style.setProperty('padding', '0', 'important'); } catch (e) {}
       try { target.style.setProperty('overflow', 'hidden', 'important'); } catch (e) {}
+    }
+
+    function unhideCardIfReused(v, currentKey) {
+      if (!v || !v.dataset || !v.dataset.__txHiddenKey) return;
+      if (v.dataset.__txHiddenKey === currentKey) return;
+      delete v.dataset.__txHiddenKey;
+      const target = findSingleVideoCard(v);
+      ['display', 'visibility', 'height', 'min-height', 'max-height', 'margin', 'padding', 'overflow', 'pointer-events']
+        .forEach(function (prop) {
+          try { target.style.removeProperty(prop); } catch (e) {}
+        });
+    }
+
+    function checkAndHandleWatched(v) {
+      if (!v || window.__txHideWatched === false) return false;
+      const key = getVideoKey(v);
+      if (!key) return false;
+      if (v.dataset && v.dataset.__txHiddenKey && v.dataset.__txHiddenKey !== key) {
+        unhideCardIfReused(v, key);
+      }
+      if (window.__txWatchedSet && window.__txWatchedSet.has(key)
+          && !(window.__txWatchedSession && window.__txWatchedSession.has(key))) {
+        hideWatchedCard(v, key);
+        return true;
+      }
+      return false;
     }
 
     function markVideoWatched(v) {
@@ -418,7 +486,30 @@
       window.__txWatchedSet.add(key);
       window.__txWatchedSession.add(key);
       window.__txWatchedOrder.push(key);
-      window.__txSaveWatched();
+      window.__txSaveWatched(key);
+    }
+
+    // Bind capture-phase media listeners once for instant 0ms hiding on newly loaded/reused videos
+    if (!window.__txWatchedEventBound) {
+      window.__txWatchedEventBound = true;
+      const onMediaEvent = function (e) {
+        const el = e.target;
+        if (!el || el.tagName !== 'VIDEO') return;
+        if (checkAndHandleWatched(el)) return;
+        if (e.type === 'play' || e.type === 'playing') {
+          if (window.__txWatchedTimers && !window.__txWatchedTimers.has(el)) {
+            const t = setTimeout(function () {
+              if (window.__txWatchedTimers) window.__txWatchedTimers.delete(el);
+              markVideoWatched(el);
+            }, 1500);
+            window.__txWatchedTimers.set(el, t);
+          }
+        }
+      };
+      document.addEventListener('loadedmetadata', onMediaEvent, true);
+      document.addEventListener('canplay', onMediaEvent, true);
+      document.addEventListener('play', onMediaEvent, true);
+      document.addEventListener('playing', onMediaEvent, true);
     }
 
     const videos = root.querySelectorAll('video');
@@ -465,22 +556,15 @@
           const entry = entries[i];
           const v = entry.target;
           if (entry.isIntersecting && entry.intersectionRatio >= 0.45) {
-            const key = getVideoKey(v);
-            if (window.__txHideWatched !== false && key
-                && window.__txWatchedSet.has(key)
-                && !window.__txWatchedSession.has(key)) {
-              hideWatchedCard(v);
-              continue;
-            }
+            if (checkAndHandleWatched(v)) continue;
             v.classList.remove('__tx-entering');
             v.classList.add('__tx-settled');
             manageVideoPreload(v);
-            // Record as watched only after dwelling >= 2s (skip quick flicks)
             if (window.__txWatchedTimers && !window.__txWatchedTimers.has(v)) {
               const t = setTimeout(function () {
                 if (window.__txWatchedTimers) window.__txWatchedTimers.delete(v);
                 markVideoWatched(v);
-              }, 2000);
+              }, 1500);
               window.__txWatchedTimers.set(v, t);
             }
           } else if (!entry.isIntersecting) {
@@ -500,14 +584,7 @@
         v.setAttribute('playsinline', '');
         v.setAttribute('webkit-playsinline', '');
       }
-      // Immediately hide previously watched videos on load/scroll
-      const vKey = getVideoKey(v);
-      if (window.__txHideWatched !== false && vKey
-          && window.__txWatchedSet.has(vKey)
-          && !window.__txWatchedSession.has(vKey)) {
-        hideWatchedCard(v);
-        continue;
-      }
+      if (checkAndHandleWatched(v)) continue;
       if (!v.dataset || v.dataset.__txFadeBound) continue;
       v.dataset.__txFadeBound = '1';
       v.classList.add('__tx-settled');

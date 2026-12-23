@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
     private TextView menuButton;
 
     private AdBlocker adBlocker;
+    private WatchedStore watchedStore;
     private AppUpdater appUpdater;
     private String cosmeticJs = "";
 
@@ -136,6 +137,7 @@ public class MainActivity extends Activity {
         hideWatched = appPrefs.getBoolean(KEY_HIDE_WATCHED, true);
 
         adBlocker = new AdBlocker(this);
+        watchedStore = new WatchedStore(this);
         appUpdater = new AppUpdater(this);
         cosmeticJs = loadAssetText("cosmetic.js");
 
@@ -345,6 +347,7 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
 
+        webView.addJavascriptInterface(watchedStore, "TxWatched");
         webView.setWebViewClient(new AdBlockWebViewClient());
         webChromeClient = new ReelsWebChromeClient();
         webView.setWebChromeClient(webChromeClient);
@@ -647,21 +650,7 @@ public class MainActivity extends Activity {
     }
 
     private void showControlMenu() {
-        if (webView == null) {
-            openControlMenuDialog(-1);
-            return;
-        }
-        webView.evaluateJavascript(
-                "(function(){ return window.__txGetWatchedCount ? window.__txGetWatchedCount() : 0; })();",
-                val -> {
-                    int count = 0;
-                    if (val != null) {
-                        try { count = Integer.parseInt(val.replace("\"", "").trim()); }
-                        catch (Exception ignored) {}
-                    }
-                    openControlMenuDialog(count);
-                }
-        );
+        openControlMenuDialog(watchedStore != null ? watchedStore.count() : 0);
     }
 
     private void openControlMenuDialog(int watchedCount) {
@@ -716,6 +705,7 @@ public class MainActivity extends Activity {
                             webView.reload();
                             break;
                         case 4:
+                            if (watchedStore != null) watchedStore.clear();
                             webView.evaluateJavascript(
                                     "(function(){ if(window.__txClearWatched){ window.__txClearWatched(); } else { try{ localStorage.removeItem('__tx_watched_ids_v1'); }catch(e){} } })();",
                                     null);
